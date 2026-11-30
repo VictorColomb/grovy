@@ -534,6 +534,7 @@ treated as a command, and only phone-safe ones are
 accepted:
 * skills and custom commands from `PROJECT/.claude/{skills,commands}` and `~/.claude/{skills,commands}`
 * claude.ai-synced skills, as `anthropic-skills:NAME` (not yet verified by typing one)
+* installed plugins' skills and commands (`plugins/installed_plugins.json`), as `PLUGIN:NAME`
 * `/clear`, `/compact` and `/goal` (the phone-safe built-ins, `commands.PHONE_SAFE`: they're reserved so a skill
   can't shadow them, but unlike menu-openers they produce a conversational effect that works when typed)
 
