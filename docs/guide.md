@@ -66,6 +66,11 @@ normal question in the terminal is still there.
 
 ## Projects and git
 
+- **Worktrees:** after you pick a project in ＋ → New session, choose where to start: the project itself, one of its
+  git worktrees, or a new one (give it a name and a base branch; files listed in the project's `.worktreeinclude`,
+  such as `.env`, are copied in). Sessions of one project are listed together, each marked with its worktree. *Remove
+  a worktree…* tells you first what would be lost. New worktrees go where you say in `worktrees.json`
+  ([customize](customize.md)).
 - **Issues:** ＋ → New issue starts Claude on one small fix in a copy of the project of its own (a git worktree, on
   a new branch). Pick the project from a searchable, sortable list, then say what to fix. When it has committed,
   ⋯ → Finish issue shows the commits; one tap merges them into your main branch and cleans everything up.

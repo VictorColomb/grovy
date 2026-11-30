@@ -20,6 +20,8 @@ page you open on your phone (or any browser) over your home network or VPN. Noth
   attach photos and files, run `/` skills, set a `/goal`, ask a `/btw` side question. [guide →](docs/guide.md)
 - **Rich answers:** tables, code, math, charts, checklists, and full HTML pages Claude publishes for you.
 - **Start, resume and stop** sessions in any trusted folder; continue or fork past conversations.
+- **Worktrees:** start a session in any git worktree or make one (files like `.env` copied in), with a project's sessions listed together.
+  [guide →](docs/guide.md)
 - **Small fixes on the side:** an issue gets its own git worktree and branch, merged back in one tap.
 - **Several machines, one page:** your PC's sessions next to your server's, over SSH, no open port.
   [another computer →](docs/setup.md#another-computer)
