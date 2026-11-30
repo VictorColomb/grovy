@@ -25,6 +25,40 @@ def _git_root(path):
         p = parent
 
 
+def _main_repo(path):
+    """The main checkout of the repo that the linked worktree `path` belongs to, else None. A worktree's `.git` is a
+    file `gitdir: <main>/.git/worktrees/<name>`."""
+    try:
+        with open(os.path.join(path, ".git")) as f:
+            line = f.readline()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    d = os.path.realpath(os.path.join(path, line[7:].strip()))
+    wt = os.path.dirname(d)
+    if os.path.basename(wt) != "worktrees" or os.path.basename(os.path.dirname(wt)) != ".git":
+        return None
+    return os.path.dirname(os.path.dirname(wt))
+
+
+def _linked_worktrees(repo):
+    """Existing linked worktrees of the main checkout `repo` (from `.git/worktrees/*/gitdir`)."""
+    out = []
+    try:
+        for e in os.scandir(os.path.join(repo, ".git", "worktrees")):
+            try:
+                with open(os.path.join(e.path, "gitdir")) as f:
+                    wt = os.path.dirname(f.readline().strip())
+            except OSError:
+                continue
+            if wt and os.path.isdir(wt):
+                out.append(os.path.realpath(wt))
+    except OSError:
+        pass
+    return out
+
+
 def folder_trusted(path):
     """Would Claude start in `path` without stopping at the workspace-trust dialog? (rule: trusted_projects)"""
     path = os.path.realpath(path)
@@ -32,7 +66,8 @@ def folder_trusted(path):
                 if isinstance(v, dict) and v.get("hasTrustDialogAccepted")}
     g = _git_root(path)
     if g is not None:
-        return g in explicit
+        # a linked worktree of a trusted repo starts without the dialog too (verified with Claude Code 2.1.332)
+        return g in explicit or _main_repo(g) in explicit
     return any(path == r or path.startswith(r.rstrip("/") + "/") for r in explicit)
 
 
@@ -49,10 +84,12 @@ def trusted_projects():
     def trusted(path):
         g = _git_root(path)
         if g is not None:
-            return g in explicit
+            return g in explicit or _main_repo(g) in explicit
         return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
 
     cands = {os.path.realpath(k) for k in projects}
+    for r in roots:
+        cands.update(_linked_worktrees(r))
     for r in roots:
         try:
             for e in os.scandir(r):

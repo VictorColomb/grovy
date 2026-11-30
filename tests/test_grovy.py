@@ -758,6 +758,32 @@ class TestLifecycle(StoreCase):
         self.assertNotIn(rp(os.path.join(dev, "notgit")), got)
         self.assertNotIn(rp(os.path.join(home, "other", "untrusted")), got)
 
+    def test_trusted_projects_linked_worktree(self):
+        """A linked worktree of a trusted repo starts without the trust dialog (Claude Code 2.1.332), so it is
+        offered even with no entry of its own; a worktree of an untrusted repo is not."""
+        home = tempfile.mkdtemp(dir=TMP)
+        rp = os.path.realpath
+        def repo(name, trusted):
+            main = os.path.join(home, name)
+            wt = os.path.join(home, name + "-wt")
+            os.makedirs(os.path.join(main, ".git", "worktrees", "wt"))
+            os.makedirs(wt)
+            with open(os.path.join(main, ".git", "worktrees", "wt", "gitdir"), "w") as f:
+                f.write(os.path.join(wt, ".git") + "\n")
+            with open(os.path.join(wt, ".git"), "w") as f:
+                f.write("gitdir: " + os.path.join(main, ".git", "worktrees", "wt") + "\n")
+            return main, wt
+        ok, ok_wt = repo("ok", True)
+        bad, bad_wt = repo("bad", False)
+        with open(os.path.join(home, ".claude.json"), "w") as f:
+            json.dump({"projects": {ok: {"hasTrustDialogAccepted": True}}}, f)
+        with mock.patch.dict(os.environ, {"HOME": home, "TMPDIR": "/nonexistent-tmp"}):
+            got = projects.trusted_projects()
+            self.assertTrue(projects.folder_trusted(ok_wt))
+            self.assertFalse(projects.folder_trusted(bad_wt))
+        self.assertIn(rp(ok_wt), got)
+        self.assertNotIn(rp(bad_wt), got)
+
     def test_create_validation(self):
         started = []
 
