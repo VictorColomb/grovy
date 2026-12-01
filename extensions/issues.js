@@ -1,4 +1,4 @@
-// Issues: one small fix, in a session of its own. ＋ → New issue (home screen): pick a project, say what to fix;
+// Issues: one small fix, in a session of its own. ＋ → New issue (home screen), or Alt+N: pick a project, say what to fix;
 // grovy makes a branch off the default branch in a git worktree of its own and starts Claude there with your words.
 // ⋯ → Finish issue (in that session): see its commits, then merge them (fast-forward, done by grovy) and close it
 // all (session, worktree, branch), or discard it.
@@ -11,7 +11,14 @@ grovy.extension("issues", grovy => {
 .iss-c { font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--bg); border-radius:8px; padding:8px 10px;
   margin:0 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:14em; overflow:auto; }
 .iss-meta { font-size:13px; color:var(--mut); margin:2px 0 12px; overflow-wrap:anywhere; }
-.iss-meta b { color:var(--fg); font-family:ui-monospace,monospace; font-weight:600; }`);
+.iss-meta b { color:var(--fg); font-family:ui-monospace,monospace; font-weight:600; }
+.iss-back { display:inline-flex; align-items:center; gap:5px; max-width:100%; margin:0 0 12px; padding:5px 13px 5px 11px;
+  border:1px solid var(--line); border-radius:99px; background:var(--card); color:var(--fg); font:inherit; font-size:13.5px;
+  font-weight:600; min-height:32px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.iss-back .chev { flex:none; font-size:18px; line-height:1; color:var(--mut); }
+/* title and back pill share a row (the ✕ lives in the top-right, so leave it room) */
+.iss-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 40px 14px 0; }
+.iss-head h2 { margin:0; } .iss-head .iss-back { margin:0; min-width:0; }`);
   const base = p => p.replace(/\/+$/, "").split("/").pop() || p;
   const buttons = (...b) => h("div", {style: "display:flex;gap:10px;flex-wrap:wrap"}, ...b);
   const btn = (label, cls, run) => h("button", {class: "btn " + cls, onclick: run}, label);
@@ -21,25 +28,44 @@ grovy.extension("issues", grovy => {
     location.hash = "#/";
   }
 
-  grovy.menu("New issue", async () => {
+  async function newIssue() {
     let projects;
     try { projects = (await grovy.api("/api/issues/projects")).projects; } catch (e) { return grovy.say(e.message); }
     if (!projects.length) return grovy.say("No project to start an issue in: an issue needs a git repository Claude " +
       "already trusts (run claude once in it on the computer, and accept its trust prompt).");
-    let picked = projects.length === 1 ? projects[0] : null;
-    const text = h("textarea", {class: "field", rows: 4, placeholder: "What to fix, e.g. “the time shown twice above my messages”"});
+    // On a phone, two steps, so neither screen overflows: first pick the project, then describe the issue (the text
+    // box wants the room, and the keyboard eats half the viewport). A wide screen (a PC) has room for both on one
+    // sheet, so there they go together. With only one project there's nothing to pick either way, so the issue step
+    // opens straight away.
+    const several = projects.length > 1, wide = matchMedia("(min-width: 1000px)").matches;
+    const single = several && wide;   // both the project and the issue on one sheet
+    let picked = several ? null : projects[0], busy = false;   // one issue per tap, even if the text or project changes
     const ask = h("input", {type: "checkbox"});
     const note = h("div", {class: "note"});
     const start = h("button", {class: "btn allow", disabled: ""}, "Start");
-    let busy = false;   // one issue per tap, even if the text or project changes while it starts
-    const valid = () => { start.disabled = busy || !(picked && text.value.trim()); };
+    const next = h("button", {class: "btn allow", disabled: ""}, "Next");
+    // The message box, as its own component: same formatting, 📎 attachments and ✕; Ctrl/Cmd+Enter starts the issue,
+    // like it sends a message. Attachments upload before the session exists (staging), and the first message names them.
+    const box = grovy.promptBox({
+      placeholder: "What to fix, e.g. “the time shown twice above my messages”",
+      upload: async f => {
+        const r = await fetch("/api/issues/attachments", {method: "POST", body: f,
+          headers: {"Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(f.name)}});
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        return {path: j.path, size: j.size};
+      },
+      onInput: () => valid(), onAttachments: () => valid(),
+      onSubmit: () => { if (!start.disabled) start.click(); },
+    });
+    const valid = () => { start.disabled = busy || box.hasBusy() || !(picked && (box.input.value.trim() || box.attachments().length)); };
     const list = grovy.picker({
       items: projects, title: p => base(p.path), sub: p => `from ${p.base} · ${p.path}`, recent: p => p.recent,
-      selected: picked, placeholder: "Search projects…", onPick: p => { picked = p; valid(); }});
-    text.oninput = valid;
+      selected: picked, placeholder: "Search projects…", onPick: p => { picked = p; next.disabled = false; valid(); }});
+    next.onclick = () => issueStep();
     start.onclick = async () => {
       busy = true; valid(); note.className = "note"; note.textContent = "Making the worktree, starting Claude…";
-      const words = text.value;
+      const words = box.outgoingText();   // the words plus any "Attached: <path>" lines, as the message box composes them
       try {
         const r = await grovy.api("/api/issues", {path: picked.path, text: words, ask: ask.checked});
         grovy.closeSheet();
@@ -51,14 +77,40 @@ grovy.extension("issues", grovy => {
         else { note.className = "errline"; note.textContent = e.message; }
       } finally { busy = false; valid(); }
     };
+    const meta = () => h("p", {class: "iss-meta", style: "margin-top:0"}, "A branch in a worktree of its own, a " +
+      "session for it. When Claude has committed the fix, ⋯ → Finish issue merges it and cleans up.");
+    const projectStep = () => grovy.sheet(h("h2", {}, "New issue"), meta(),
+      h("div", {class: "lbl"}, "Project"), list, h("div", {class: "row"}, next));
+    function issueStep() {
+      // On a multi-project issue the chosen project rides along as a back pill, inlined with the title to save a
+      // row: it names the pick and taps back to change it. With one project there's no pill, so the title stands
+      // on its own above the explanatory line.
+      const head = several
+        ? h("div", {class: "iss-head"},
+            h("button", {class: "iss-back", onclick: projectStep}, h("span", {class: "chev"}, "‹"), base(picked.path)),
+            h("h2", {}, "New issue"))
+        : h("h2", {}, "New issue");
+      grovy.sheet(head, several ? null : meta(),
+        h("div", {class: "lbl"}, "The issue"), box.el,
+        h("label", {class: "toggle"}, ask, "Ask before running tools"), note, h("div", {class: "row"}, start));
+      valid();
+      box.focus();
+    }
+    function singleStep() {
+      // A wide screen fits the project picker and the issue box on one sheet (the picker's list scrolls at 38vh), so
+      // there's no project step to step back from and no back pill: title, picker, box, Ask and Start all together.
+      grovy.sheet(h("h2", {}, "New issue"), meta(),
+        h("div", {class: "lbl"}, "Project"), list,
+        h("div", {class: "lbl"}, "The issue"), box.el,
+        h("label", {class: "toggle"}, ask, "Ask before running tools"), note, h("div", {class: "row"}, start));
+      valid();
+      box.focus();
+    }
     valid();
-    grovy.sheet(h("h2", {}, "New issue"),
-      h("p", {class: "iss-meta", style: "margin-top:0"}, "A branch in a worktree of its own, a session for it. When " +
-        "Claude has committed the fix, ⋯ → Finish issue merges it and cleans up."),
-      h("div", {class: "lbl"}, "Project"), list, h("div", {class: "lbl"}, "The issue"), text,
-      h("label", {class: "toggle"}, ask, "Ask before running tools"), note, h("div", {class: "row"}, start));
-    text.focus();
-  }, {where: "new", sub: "A quick fix in a worktree of its own"});
+    if (single) singleStep(); else if (several) projectStep(); else issueStep();
+  }
+  // Alt+N opens the same sheet from anywhere (shown beside the item in the ＋ menu, with a keyboard)
+  grovy.menu("New issue", newIssue, {where: "new", sub: "A quick fix in a worktree of its own", key: "Alt+N"});
 
   const draftRebase = base => `Rebase this branch onto ${base}, run the tests, and fix anything that breaks.`;
   async function finishSheet(session) {
@@ -120,4 +172,29 @@ grovy.extension("issues", grovy => {
   }
   grovy.menu("Finish issue", finishSheet,
     {where: "session", section: "Session", when: state => !!(state && state.issue)});
-}, {about: "＋ → New issue, ⋯ → Finish issue"});
+
+  // When Claude's last answer in an issue session reads like it's wrapped up, offer two shortcuts just above the
+  // message box: a review pass before merging, and the Finish-issue sheet itself. The "looks finished" test is a
+  // rough grep of that answer (grovy keeps the first ~200 chars as s.activity when a turn ends) — it's only a
+  // shortcut, so a false positive or miss costs nothing; the real merge still goes through the sheet above.
+  const DONE_RE = /\b(done|finish|merg|complete|ready)/i;
+  const review = baseBranch => `Before I finish this issue, run an adversarial review of the work on this branch. ` +
+    `Launch a subagent to review the full diff against ${baseBranch} with fresh, critical eyes: have it hunt for ` +
+    `correctness bugs, missed edge cases, regressions and anything out of step with the codebase, and report only ` +
+    `real problems — most serious first, no rubber-stamping. Then tell me what it found and fix anything that matters.`;
+  grovy.css(`
+.iss-bar { display:flex; gap:8px; margin:0 0 8px; }
+.iss-bar[hidden] { display:none; }
+.iss-bar .btn { flex:1; min-height:38px; font-size:13px; }`);
+  let open = null;   // {name, base} when the open session is an issue whose last answer looks finished, else null
+  const reviewBtn = btn("Review", "", () => { if (open) grovy.draft(review(open.base)); });
+  const finishBtn = btn("Finish issue", "allow", () => { if (open) finishSheet(open.name); });
+  const bar = h("div", {class: "iss-bar", hidden: ""}, reviewBtn, finishBtn);
+  grovy.slot("composer").append(bar);
+  grovy.on("route", () => { open = null; bar.hidden = true; });
+  grovy.on("update", s => {
+    const show = !!(s.issue && s.accepts_input && DONE_RE.test(s.activity || ""));
+    open = show ? {name: s.name, base: s.issue.base} : null;
+    bar.hidden = !show;
+  });
+}, {about: "＋ → New issue (Alt+N), ⋯ → Finish issue"});

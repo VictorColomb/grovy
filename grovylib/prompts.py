@@ -11,6 +11,13 @@ FORCE_STALE = 60  # a "working" session silent this long may be force-typed into
 
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}  # /goal <one of these> removes the goal
 
+
+def goal_arg(text):
+    """The argument of a /goal command: '' for a bare `/goal` (a status view)."""
+    m = commands.CMD_RE.match(text.lstrip())
+    return text.lstrip()[m.end():].strip() if m else ""
+
+
 STEER_MAX = 8000          # chars handed to Claude in one PostToolUse (longer messages wait for the turn's end)
 STEER_INTRO = ("The user sent {what} from their phone (grovy) while you were working. {it} the user's own "
                "words, exactly as if they had typed {them} into the terminal; take {them} into account now:\n\n")
@@ -53,18 +60,20 @@ class Prompts:
         return 200, p
 
     def interrupt(self, name):
-        """Press Esc for the user, only while Claude is known to be working (never into a dialog)."""
+        """Press Esc for the user: to interrupt Claude while it is working, or to dismiss a terminal
+        dialog grovy can't answer from the phone (a `needs_input` with no phone-answerable request).
+        Never into a pending permission or question -- that is answered in the UI, not escaped."""
         with self.lock:  # held across the key press, so no permission can be registered in between
             s = self.sessions.get(name)
             if not s:
                 return 404, "unknown session"
-            if s["state"] != "working" or self._pending(name):
+            if s["state"] not in ("working", "needs_input") or self._pending(name):
                 return 409, f"nothing to interrupt (Claude is {s['state']})"
             try:
                 self.key(name, "Escape")
             except Exception as e:
                 return 409, str(e)
-            # Esc emits no hook. We pressed it, so say so instead of leaving a stale "working".
+            # Esc emits no hook. We pressed it, so say so instead of leaving a stale state.
             self._record(name, "Interrupted", {})
             self._set(name, "unknown", "interrupted from the phone")
             self._save_state()
@@ -154,6 +163,7 @@ class Prompts:
             # Persist "injected" BEFORE typing: a crash after this point can never cause a second send.
             p["status"], p["updated"] = "injected", core.now()
             self._set(name, "working", states.DELIVERY_ACTIVITY.get(p.get("command"), states.DELIVERY_ACTIVITY[None]))
+            s["injecting"] = p["id"]   # this exact prompt is being typed now; any later _set clears it (see _still_safe)
             self._apply_goal(name, p)
             self._save_prompts()
             self._save_state()
@@ -168,12 +178,14 @@ class Prompts:
                 return "the prompt was cancelled"
             if self._pending(p["session"]):
                 return "Claude opened a permission request while the prompt was being typed"
-            if not s or s["state"] != "working" or s["activity"] not in states.DELIVERY_ACTIVITY.values():
+            # We alone set `injecting` to this prompt's id (try_deliver), and any other state change clears it (_set).
+            # So this is an unambiguous "still us typing" token, not an inference from the display activity string.
+            if not s or s["state"] != "working" or s.get("injecting") != p["id"]:
                 return "Claude started something else while the prompt was being typed"
         return None
 
     def _paste(self, p):
-        aborted = False
+        aborted = no_turn = False
         try:
             self.paste(p["session"], p["text"], bool(p.get("command")), abort=lambda: self._still_safe(p))
             err = None
@@ -184,6 +196,9 @@ class Prompts:
         with self.lock:
             if not err and p["status"] == "injected":
                 p["typed"] = core.now()  # Enter pressed: Claude Code has it; its hook (the read receipt) may come much later
+                if self._goal_no_turn(p):   # no hook will ever confirm it: the Enter is the receipt, go back to idle
+                    p["status"], p["updated"], no_turn = "submitted", core.now(), True
+                    self._set(p["session"], "idle", "goal cleared" if goal_arg(p["text"]) else "goal status")
             if err and p["status"] == "injected":
                 p["status"], p["updated"] = "failed", core.now()
                 p["error"] = (err + ". Enter was not pressed; part of it may be left in the terminal input "
@@ -192,6 +207,8 @@ class Prompts:
                     self._set(p["session"], "unknown", f"prompt delivery failed: {err}")
             self._save_prompts()
         self.publish(p["session"])
+        if no_turn:
+            self.try_deliver(p["session"])   # no confirming hook will drive it: deliver anything queued behind it
 
     def _apply_goal(self, name, p):
         """Track the goal the phone shows: delivering /goal <condition> sets it; /goal clear (and the other
@@ -203,11 +220,22 @@ class Prompts:
             return
         if cmd != "goal":
             return
-        m = commands.CMD_RE.match(p["text"].lstrip())
-        arg = p["text"].lstrip()[m.end():].strip() if m else ""
+        arg = goal_arg(p["text"])
         if not arg:
             return  # "/goal" alone shows status; it doesn't change the goal
         self.sessions[name]["goal"] = None if arg.lower() in GOAL_CLEAR_WORDS else arg
+
+    def _goal_no_turn(self, p):
+        """True for a /goal that clears the goal or just shows status (not /goal <condition>). Claude Code
+        handles these synchronously and fires NO hook (verified 2.1.332): unlike /goal <condition> (which
+        fires UserPromptSubmit) and /clear, /compact (which fire SessionStart), nothing would ever confirm
+        one. Left to the normal path grovy keeps the prompt "injected" and the session falsely "working"
+        until the confirm-timeout reaper flips it to "unknown" with an error -- jamming the Clear button and
+        any goal queued behind it. The Enter we press is the only receipt there will be."""
+        if p.get("command") != "goal":
+            return False
+        arg = goal_arg(p["text"])
+        return not arg or arg.lower() in GOAL_CLEAR_WORDS
 
     def _forceable(self, s):
         """unknown, or working but silent (e.g. turn interrupted with Esc: Claude emits no hook)."""

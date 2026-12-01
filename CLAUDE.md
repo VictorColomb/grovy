@@ -37,8 +37,8 @@ If `$GROVY_SESSION` (or `$CCS_SESSION`, for sessions started before the rename f
 | `grovylib/` | everything else, one file per topic: **`grovylib/__init__.py` has the map**. Cross-module references are always `module.name` (e.g. `sessions.registry()`), so one `mock.patch.object(module, "name")` reaches every caller |
 | `grovyd.py` | daemon entry: `Http` (API, SSE), `SockHandler` (hooks, CLI), `serve()`, `load_index()` |
 | `Store` | `grovylib/store.py`, assembled from one class per feature (`Tasks`, `Permissions`, `Prompts`, `SessionLifecycle`, `Pages`, `LiveCards`, `Attachments`, `Issues`, `NewProjects`, `Steps`), each in its own module, all sharing `self.lock` and `self.sessions` |
-| `extensions/` | built-in page extensions (`context-bar.js`, ...): features written only against `window.grovy`, loaded before the user's `custom.js`. A self-contained UI feature belongs here rather than in `index.html` when the API can carry it; when it can't, grow the API |
-| `themes/` | built-in themes (`nature.css`) for ⚙ → Theme: CSS added after the built-in styles, before `custom.css`; the user's own go in `~/.config/grovy/themes/`. Themes set the tokens at the top of `index.html` (`--title-font`, `--grain`, `--tree`, ... are only there for them) |
+| `extensions/` | built-in page extensions (`context-bar.js`, ...): features written only against `window.grovy`, loaded before the user's `custom.js`. A self-contained UI feature belongs here rather than in `index.html` when the API can carry it; when it can't, grow the API. Which are turned on/off in ⚙ is persistent state in `grovylib/appearance.py` (not Store), read by `load_index()`. **`extensions/prism.js`** is the exception: vendored [Prism](https://prismjs.com) (a plain library setting `window.Prism`, not a `grovy.extension`), used by `git.js` to highlight the file pane. To re-vendor: fetch the jsDelivr combine of `prismjs@<ver>/prism.min.js` + the language components (see its header comment for the set), then re-apply two byte edits so the daemon can inline it — prepend `window.Prism={manual:!0};`, and rewrite the HTML-comment opener in markup's regexes with a backslash (`<!\--`, equal in a regex) so the source holds no literal opener (the page loader refuses one). Confirm `grovyd.load_index()` still inlines it (`window.Prism=` in the page, no raw opener) |
+| `themes/` | built-in themes (`nature.css`) for ⚙ → Theme: CSS added after the built-in styles, before `custom.css`; the user's own go in `~/.config/grovy/themes/`. Themes set the tokens at the top of `index.html` (`--title-font`, `--grain`, `--tree`, ... are only there for them). The chosen theme and the theme/extension file I/O live in `grovylib/appearance.py` |
 | `plugins/` | built-in daemon plugins (`git.py`, `push.py`, `worktrees.py`), loaded like the user's own and only through the plugin `Api`; a user plugin with the same name replaces one. Built-in extensions get their data from them |
 | `sw.js` | the service worker (`/sw.js`): shows Web Push notifications (`plugins/push.py`, `extensions/push.js`). It must never cache or answer page requests |
 | `index.html` | the whole UI: vanilla JS, one inline `<script>` (its CSP hash is computed at load); a map of its parts is at the top of the script |
@@ -47,8 +47,8 @@ If `$GROVY_SESSION` (or `$CCS_SESSION`, for sessions started before the rename f
 | customizing | the user's own files in `~/.config/grovy/`, never in the repo: `custom.css` and `custom.js` (added to the page by `load_index()`; the script gets its own CSP hash), `instructions.md` (added to Claude's SessionStart context by `claude.user_instructions()`), `plugins/*.py` (loaded by the daemon, `grovylib/plugins.py`; their callbacks run on a worker thread, never under `Store.lock`). `custom.js` uses only `window.grovy` (the "extensions" part of `index.html`); plugins use only the `Api` object. Keep both APIs stable, documented in `examples/custom.js` and `examples/plugin.py`, and grow them rather than change them |
 | widgets | `WIDGET_GUIDE` in `grovylib/claude.py` (what Claude is told, via the SessionStart hook) and `extensions/widgets.js` (renderers, registered with `grovy.widget`; `index.html` only draws the frame and the error). Change both together; every renderer validates its input and throws a readable `Error` |
 | live widgets | client library in `grovylib/scriptlib.py` (`track`, `progress`, `note`, `log`, `show`, re-exported by `grovy.py`; CLI `tail`/`progress`/`note`/`show`) → socket `live` → `Store.live_update` (`live.py`) → `Live` event, rendered by `liveNode`. User scripts import this: it must stay import-cheap, and those functions must never raise or block |
-| `tests/test_grovy.py` | unit tests that drive `Store` with fake tmux/paste callables, plus real-tmux integration tests on a private server |
-| peers | `grovylib/peers.py`: other machines' grovyd shown as `pc:NAME` (proxy, event stream, `grovy peer ...`), tested by `tests/test_peers.py` with a real peer daemon behind a Unix-socket forwarder. Without `~/.config/grovy/peers.json` nothing may change |
+| `tests/` | unit tests split by feature (`test_state`/`perms`/`prompts`/`sessions`/`cli`/`plugins`/`http`/`frontend`.py) that drive `Store` with fake tmux/paste callables, plus real-tmux/TLS/browser integration tests; the shared bootstrap, env sandbox and `StoreCase` fixture are in `tests/_base.py` (imported by every test file, incl. `test_peers.py`) |
+| peers | `grovylib/peers.py`: other machines' grovyd shown as `pc:NAME` (hub-side proxy, event stream). The peer-side CLI and SSH reverse tunnel (`grovy peer add/rm/ls/token/tunnel`) are `grovylib/tunnel.py`; shared constants (`SOCK_MAX`, `COMMAND_OPTS`, `HOST_RE`) live in `peers.py`. Tested by `tests/test_peers.py` with a real peer daemon behind a Unix-socket forwarder. Without `~/.config/grovy/peers.json` nothing may change |
 
 ## Rules
 
@@ -68,8 +68,14 @@ If `$GROVY_SESSION` (or `$CCS_SESSION`, for sessions started before the rename f
 ## Testing
 
 ```sh
-python3 -m unittest discover -s tests        # ~10s, no API key, private tmux server
+python3 -m unittest discover -s tests        # full suite: 585 tests, ~2 min, no API key, private tmux server
+GROVY_FAST=1 python3 -m unittest discover -s tests   # inner loop: skips the real tmux/TLS/browser/peer tests (~35s)
 ```
+
+Run the full suite before you commit or restart the daemon; `GROVY_FAST` is only for the edit loop. The tests are
+split by feature (`test_state`/`perms`/`prompts`/`sessions`/`cli`/`plugins`/`http`/`frontend`, plus `peers`/`qr`/
+`tui`/`update`), all sharing the bootstrap and `StoreCase` fixture in `tests/_base.py`; running one file directly
+(`python3 tests/test_perms.py`) works, but the canonical command is `discover` (it finds every file).
 
 **Scratch daemon** (never the live one, never `~/.local/state/grovy`, never port 7333). Keep the state dir short:
 AF_UNIX paths over ~100 bytes fall back to `$XDG_RUNTIME_DIR`.

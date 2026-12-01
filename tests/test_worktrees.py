@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from test_grovy import ROOT, TMP, StoreCase
+from _base import ROOT, TMP, StoreCase
 from grovylib import core, plugins, projects
 
 

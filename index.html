@@ -26,7 +26,8 @@ body { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
 button { font:inherit; color:inherit; cursor:pointer; }
 /* tap targets aren't text: only what you'd copy or quote is selectable (long-pressing a card mustn't start a selection) */
 body { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-.u, .a, .err, .perm pre, .diff, .path, .rc, .q .qt, .wg, .link, .hit .s, .kv2 span:last-child, input, textarea, #input, .field {
+.u, .a, .err, .perm pre, .diff, .path, .rc, .q .qt, .wg, .link, .hit .s, .kv2 span:last-child, input, textarea, #input, .field,
+#sheet.pane #sheetbody {
   -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
 button, .u .st, .wg .lf { -webkit-user-select:none; user-select:none; }
 #quotesel { display:block; width:100%; margin:0 0 8px; min-height:42px; border-radius:12px; border:1px solid var(--busy);
@@ -114,7 +115,7 @@ header h1, .sess .name, #sheet h2, #side .sh a, .md :is(h1, h2, h3, h4), .wt, .s
 .uq b { display:block; font-size:12.5px; color:var(--busy); } .uq.claude, .uq.you { cursor:pointer; }
 .found { animation:found 1.6s ease-out; }
 @keyframes found { from { box-shadow:0 0 0 4px color-mix(in srgb, var(--busy) 45%, transparent); } to { box-shadow:0 0 0 4px transparent; } }
-.attimg { display:block; width:fit-content; margin:4px 0; } .attimg img { display:block; max-width:100%; max-height:260px; border-radius:12px; }
+.attimg { display:block; width:fit-content; margin:4px 0; } .attimg img { display:block; width:auto; height:auto; max-width:100%; max-height:260px; border-radius:12px; }
 .attc img { width:22px; height:22px; object-fit:cover; border-radius:5px; margin-right:4px; flex:none; }
 .acts .ar { margin-left:auto; display:flex; gap:2px; }
 .acts { display:flex; flex-wrap:wrap; gap:2px; margin:2px -8px 0 -8px; -webkit-user-select:none; user-select:none; }
@@ -126,6 +127,7 @@ header h1, .sess .name, #sheet h2, #side .sh a, .md :is(h1, h2, h3, h4), .wt, .s
   overflow-wrap:anywhere; } .wkl li b { font-weight:650; color:var(--fg); } .wkl .wn { list-style:none; font-family:inherit; }
 .uq { display:block; border-left:3px solid var(--busy); padding:1px 0 1px 9px; margin:2px 0 6px; color:var(--mut); font-size:14.5px; }
 .u button.link { border:0; background:none; color:var(--acc); padding:0 0 0 6px; font-size:12px; }
+.u .rdet { white-space:pre-wrap; overflow-wrap:anywhere; margin-top:4px; font:12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--mut); }
 .a { margin:6px 0 4px; overflow-wrap:anywhere; }
 .a.collapsed .md { max-height:22em; overflow:hidden; -webkit-mask-image:linear-gradient(#000 70%, transparent); }
 .agent { border:1px solid var(--line); border-left:3px solid var(--mut); border-radius:10px; padding:8px 12px; margin:14px 0; }
@@ -234,6 +236,26 @@ header h1, .sess .name, #sheet h2, #side .sh a, .md :is(h1, h2, h3, h4), .wt, .s
   #sheet .sect { padding:0; }
 }
 @keyframes popin { from { opacity:0; transform:scale(.97) } to { opacity:1; transform:none } }
+/* a tall reading pane (grovy.sheet({pane:true}, …)): near-full-height on a phone, a full-height column pinned to
+   the right on a wide screen — room to read long content such as a file's text. */
+/* On a phone the pane is a bottom sheet taller than the rest (the grab handle at its top cues it), but it must not
+   fill the whole height: a strip of backdrop has to stay above it, since tapping that strip is how a phone closes a
+   sheet (there is no ✕ or Esc). A wide screen overrides this to a full-height side panel below. */
+#sheet.pane .panel { max-height:90vh; }
+/* On a wide screen the reading pane is a side panel, not a modal dialog: it sits to the right while the conversation
+   reflows into the space on its left (body.paneopen padding) and stays lit and usable. The sheet's backdrop is
+   transparent and lets clicks through (pointer-events:none), so clicking the conversation doesn't close the pane —
+   only ✕ or Esc do; the panel itself stays interactive. On a phone it is still a near-full-height modal sheet. */
+@media (min-width: 1000px) {
+  :root { --pane-w:clamp(420px, 42vw, 900px); }
+  #sheet.pane { padding:0; justify-content:flex-end; background:none; pointer-events:none; animation:none; }
+  #sheet.pane .panel { pointer-events:auto; width:var(--pane-w); max-width:none; height:100%; max-height:100%; margin:0;
+    border-radius:0; border-width:0 0 0 1px; box-shadow:-18px 0 50px rgba(0,0,0,.28); animation:slidein .2s ease-out; }
+  body.paneopen { padding-right:var(--pane-w); }
+  body.paneopen header { right:var(--pane-w); }
+  body.paneopen #err { right:calc(var(--pane-w) + 12px); }
+}
+@keyframes slidein { from { opacity:0; transform:translateX(28px) } to { opacity:1; transform:none } }
 .item { display:flex; align-items:center; gap:12px; width:100%; text-align:left; border:0; background:none;
   padding:12px 4px; min-height:52px; border-bottom:1px solid var(--line); font-size:16px; }
 .item.danger { color:var(--bad); } .item .sub { font-size:13px; color:var(--mut); }
@@ -272,6 +294,8 @@ mark { background:color-mix(in srgb, var(--warn) 35%, transparent); color:inheri
 .cmdp { display:flex; flex-direction:column; }
 .cmdp .sys { color:var(--mut); font-size:14px; padding:10px 4px; }
 .cmdrow { justify-content:space-between; }
+.item kbd.khint { font-size:11.5px; padding:1px 6px; color:var(--mut); font-weight:500; }
+#ctx .item.haskey { display:flex; }
 .cmdrow.on { background:var(--code); }
 .cmdsec { flex:none; font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:var(--mut); margin-left:10px; white-space:nowrap; }
 #title.tap { cursor:pointer; } #title.tap::after { content:" ▾"; font-size:13px; color:var(--mut); }
@@ -342,12 +366,13 @@ mark { background:color-mix(in srgb, var(--warn) 35%, transparent); color:inheri
 textarea, #input { flex:1; font:inherit; font-size:16px; padding:11px 14px; border-radius:22px; border:1px solid var(--line);
   background:var(--card); color:var(--fg); min-height:46px; max-height:40vh; resize:none; outline:none; }
 textarea:focus, #input:focus { border-color:var(--mut); }
-/* the message box: markdown shown as you type, the markers kept (richBox) */
-#input { overflow-y:auto; white-space:pre-wrap; overflow-wrap:anywhere; cursor:text; line-height:1.4; }
-#input:empty::before { content:attr(data-placeholder); content:attr(data-placeholder) / ""; color:var(--mut); pointer-events:none; }
-#input .rt-mk { color:var(--mut); } #input .rt-b, #input .rt-h { font-weight:700; } #input .rt-i { font-style:italic; }
-#input .rt-s { text-decoration:line-through; } #input .rt-q { color:var(--mut); } #input .rt-l { color:var(--acc); }
-#input :is(.rt-c, .rt-cb) { font:.88em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--code); border-radius:4px; }
+/* the message box: markdown shown as you type, the markers kept (richBox); .rtbox is shared by every richBox */
+#input { overflow-y:auto; }
+.rtbox { white-space:pre-wrap; overflow-wrap:anywhere; cursor:text; line-height:1.4; }
+.rtbox:empty::before { content:attr(data-placeholder); content:attr(data-placeholder) / ""; color:var(--mut); pointer-events:none; }
+.rtbox .rt-mk { color:var(--mut); } .rtbox .rt-b, .rtbox .rt-h { font-weight:700; } .rtbox .rt-i { font-style:italic; }
+.rtbox .rt-s { text-decoration:line-through; } .rtbox .rt-q { color:var(--mut); } .rtbox .rt-l { color:var(--acc); }
+.rtbox :is(.rt-c, .rt-cb) { font:.88em/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--code); border-radius:4px; }
 #send { width:46px; height:46px; border-radius:50%; border:0; background:var(--acc); color:#fff; flex:none;
   display:grid; place-items:center; }
 #send:disabled { opacity:.35; }
@@ -381,6 +406,12 @@ body.fulledit { overflow:hidden; }
   border:1px solid var(--line); border-radius:99px; padding:2px 2px 2px 10px; }
 .attc span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .attc.busy { opacity:.6; padding-right:10px; }
 .attc button { border:0; background:none; color:var(--mut); min-width:30px; min-height:30px; flex:none; }
+/* grovy.promptBox outside the composer (e.g. the New issue sheet): the same box, standing on its own */
+.pbox { display:flex; flex-direction:column; margin:0 0 16px; }   /* a standalone box (not the composer) stands clear of what follows */
+.pbox .attrow { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 8px; } .pbox .attrow:empty { display:none; }
+.pbox-input { flex:1; font:inherit; font-size:16px; padding:11px 44px 11px 14px; border-radius:16px; border:1px solid var(--line);
+  background:var(--card); color:var(--fg); min-height:120px; max-height:40vh; overflow-y:auto; outline:none; }
+.pbox-input:focus { border-color:var(--mut); }
 .attl { display:flex; width:fit-content; max-width:100%; margin:4px 0; font-size:13.5px; padding:3px 10px; border-radius:8px;
   background:color-mix(in srgb, var(--fg) 7%, transparent); overflow-wrap:anywhere; }
 /* one button, three jobs: send; steer (Claude is working and you typed something: blue, it gets it at its next step);
@@ -449,7 +480,10 @@ textarea:focus-visible, input:focus-visible { outline:none; }
   body.home #live { margin-left:auto; }
   #steps[data-level="all"] { background:var(--code); }
   main { padding-top:12px; }
-  #goalbar { top:0; }
+  /* the header here is only the floating top-right cluster (pill, the "offline" live chip when the stream drops,
+     and the two 36px buttons) over the banner, so the goal banner keeps its text and Clear button clear of that
+     corner — enough room for all of them even when the pill carries a background-run count */
+  #goalbar { top:0; padding-right:360px; }
   #err { left:312px; }
   /* the grove stays, faint, in the margin beside every conversation */
   #backdrop { display:block; }
@@ -960,13 +994,17 @@ const attName = p => p.split("/").pop().replace(/^\d{8}-\d{6}-[0-9a-f]{4}-/, "")
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const attUrl = p => { const [s, f] = p.split("/").slice(-2); const m = machineOf(view);   // a peer's files are on the peer
   return `/api/attachments/${encodeURIComponent(m ? m + ":" + s : s)}/${encodeURIComponent(f)}`; };
-function attNode(path) {   // a picture shows as a thumbnail (tap: full size); anything else, or a gone file, as a chip
+function attNode(path, shape) {   // a picture shows as a thumbnail (tap: full size); anything else, or a gone file, as a chip
   const ctx = () => [...(IMAGE.test(path) ? [{label: "Open", run: () => window.open(attUrl(path), "_blank", "noopener")}] : []),
     {label: "Copy path", sub: path, run: () => copyQuiet(path)}];
   const chip = () => h("span", {class: "attl", title: path, ctx}, "📎 " + attName(path));
   if (!IMAGE.test(path)) return chip();
   const a = h("a", {class: "attimg", href: attUrl(path), target: "_blank", rel: "noopener", ctx});
-  a.append(h("img", {src: attUrl(path), alt: attName(path), loading: "lazy", onerror: () => a.replaceWith(chip())}));
+  const img = h("img", {src: attUrl(path), alt: attName(path), loading: "lazy", onerror: () => a.replaceWith(chip())});
+  // A known shape (the report screenshot carries its capture viewport) sizes the box before the pixels arrive, so
+  // the message doesn't grow when the image loads — a reflow that would slide anything painted over it out of place.
+  if (shape && shape.w > 0 && shape.h > 0) { img.width = shape.w; img.height = shape.h; }
+  a.append(img);
   return a;
 }
 const QUOTE_WHO = /^(Claude|You):$/;   // first line of a quote made by Quote: whose words follow
@@ -1010,6 +1048,32 @@ function userText(t, stamp) {   // a user message, in markdown; its "> " lines (
     last.lastElementChild.append(stamp);
   else if (stamp) out.push(stamp);
   return out;
+}
+
+// A grovy issue filed from the Report overlay (extensions/report.js, grovylib/issues.py). Its first message is the
+// user's note, then "--- Filed from the grovy phone UI…" and the on-screen context grovy captured for the agent. Show
+// the note and the screenshot; tuck the rest (still sent to Claude) behind a toggle, so the bubble reads like a message.
+const REPORT_HEAD = "Filed from the grovy phone UI: I painted over part of the screen to point at what I mean.";
+const REPORT_SHOT = /\n *Screenshot of the screen[^\n]*?: (\/\S[^\n]*)/;   // the captured screenshot's path, if any
+const REPORT_VIEW = /\bViewport: (\d+)×(\d+)/;   // the viewport it was shot at; the screenshot is that shape, so its box can be reserved
+function reportParts(text) {   // → {note, details, shot, shape}, or null if this isn't a report-filed first message
+  const sep = "\n\n---\n" + REPORT_HEAD;
+  const i = String(text).indexOf(sep);
+  if (i < 0) return null;
+  const details = text.slice(i).replace(/^\n\n---\n/, "");   // the "Filed from…" block, without the rule above it
+  const m = details.match(REPORT_SHOT), v = details.match(REPORT_VIEW);
+  return {note: text.slice(0, i), details, shot: m ? m[1].trim() : "",
+          shape: v ? {w: +v[1], h: +v[2]} : null};
+}
+function reportNode(parts, stamp, raw) {
+  const el = h("div", {class: "u", ctx: () => userCtx(raw)}, ...userText(parts.note, stamp));
+  if (parts.shot) el.append(attNode(parts.shot, parts.shape));   // reserve the screenshot's box: no reflow when it loads
+  const det = h("div", {class: "rdet hidden"}, parts.details);   // what grovy added for the agent, verbatim
+  const btn = h("button", {class: "more", "aria-expanded": "false"}, "Context sent to the agent");
+  btn.onclick = () => { const open = det.classList.toggle("hidden") === false;
+    btn.setAttribute("aria-expanded", String(open)); btn.textContent = open ? "Hide" : "Context sent to the agent"; };
+  el.append(btn, det);
+  return el;
 }
 
 // ---------------------------------------------------------------- conversation
@@ -1070,7 +1134,10 @@ function eventNode(e, isLatestReply, turn) {
     case "UserPromptSubmit": {
       const m = String(d.prompt || "").match(MACHINE);
       if (m) return machineNode(m[1], d.prompt);      // not typed by you: subagent reports, task notices
-      return h("div", {class: "u", ctx: () => userCtx(unwrap(d.prompt))}, ...userText(unwrap(d.prompt), h("span", {class: "st in"}, sent(d.sent || e.ts), READ())));
+      const stamp = h("span", {class: "st in"}, sent(d.sent || e.ts), READ());
+      const rep = reportParts(d.prompt);              // a grovy issue filed from Report: show the note and its picture
+      if (rep) return reportNode(rep, stamp, d.prompt);
+      return h("div", {class: "u", ctx: () => userCtx(unwrap(d.prompt))}, ...userText(unwrap(d.prompt), stamp));
     }
     case "Stop": {
       const text = d.last_assistant_message || "";
@@ -1112,6 +1179,9 @@ function eventNode(e, isLatestReply, turn) {
     case "Live": return liveNode(d);
     case "Step": return stepNode(d);
     case "PermissionResult": {
+      if (d.auto && d.status === "delivered") return sysLine(d.kind === "question"   // timed out; grovy declined so the chat isn't stuck
+        ? "⏳ no answer in time — skipped so the chat isn't left waiting; send a message to answer it"
+        : "⏳ no answer in time — declined so the chat isn't left waiting; send a message to continue");
       if (d.kind === "question") return sysLine(d.status === "delivered"
         ? (d.decision === "answer" ? "✓ answered from phone: " + Object.values(d.answers || {}).join(" · ") : "skipped from phone")
         : d.status === "timeout" ? "question timed out: answer it in the terminal" : "answered in the terminal");
@@ -1395,7 +1465,7 @@ async function renderDetail(name) {
     : d.permissions.length ? (d.permissions.some(p => p.kind === "question") ? "Answer Claude's question above first." : "Answer the request above first.") + " Messages will queue."
     : s.can_force ? (s.state === "unknown" ? "Claude's state is unknown (e.g. a dialog was answered in the terminal)."
         : "No activity for a while (an Esc interrupt sends no event).") + " Sending will ask first."
-    : s.state === "needs_input" ? "Claude is waiting on a terminal dialog (grovy attach " + s.name + "). Messages will queue."
+    : s.state === "needs_input" ? "Claude is waiting on a terminal dialog. Empty the box and tap ■ to dismiss it (Esc), or answer it: grovy attach " + s.name + ". Messages will queue."
     : s.state === "starting" && serverNow() - (s.last_event || 0) > 20 ? "Still starting: Claude is probably showing "
         + "the workspace-trust dialog for this folder. Accept it once in the terminal: grovy attach " + s.name + "."
     : "";   // working: the placeholder says it (a message reaches Claude at its next step)
@@ -1411,7 +1481,9 @@ async function renderDetail(name) {
     && (!input.value.trim() || $("quick").childElementCount > 0);   // a draft hides them, but keeps the space of ones shown
   $("quick").classList.toggle("hold", !!input.value.trim());
   $("quick").replaceChildren(...(asks ? ["Yes", "No", "Go ahead"].map(t => h("button", {class: "chip", onclick: () => quickSend(t)}, t)) : []));
-  canStop = s.state === "working" && !d.permissions.length; syncSend();
+  // ■ (stop) presses Esc: to interrupt a working turn, or to dismiss a terminal dialog grovy can't
+  // answer from the phone (needs_input with no phone-answerable permission above).
+  canStop = (s.state === "working" || s.state === "needs_input") && !d.permissions.length; syncSend();
 
   // scrolling: new reply -> its first line; otherwise stick to the bottom if we were there
   const maxId = d.events.length ? d.events[d.events.length - 1].id : 0;
@@ -1575,6 +1647,7 @@ function richSegs(text) {
 // Enter, paste and undo are its own: what a browser would insert there (divs, rich HTML, an undo stack that points
 // at nodes a re-render replaced) isn't text.
 function richBox(el) {
+  el.classList.add("rtbox");   // the shared formatting styles (markers, code, placeholder), wherever the box is used
   try { el.contentEditable = "plaintext-only"; } catch (e) { el.contentEditable = "true"; }   // older browsers
   // A <br> that ends the box or a line a browser added (<div>…<br></div>) is its padding, there so an empty last line
   // shows: no newline of the user's (ours, after a real last newline, is marked data-end).
@@ -1766,8 +1839,92 @@ function richBox(el) {
   return el;
 }
 
+// A prompt input: the richBox formatting box, a 📎 attach button (upload + file chips), a ✕ clear button, and
+// Ctrl/Cmd+Enter to submit. The message box below and the New issue form (extensions/issues.js, via grovy.promptBox)
+// are the same component; only the chrome around it differs (the composer adds send/steer/stop, slash commands and
+// per-session drafts). opts: placeholder, label, upload(file)->Promise<{path,name,size}>, onSubmit(text, atts),
+// onInput(), onAttachments(), thumb(path)->url. With opts.els ({input, attach, clear, file, atts}) it wires those
+// elements (the composer's, already in the page); without, it builds its own subtree, returned as .el.
+function promptBox(opts = {}) {
+  const thumb = opts.thumb || attUrl;
+  const icon = (w, ...d) => sv("svg", {viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": w,
+    "stroke-linecap": "round", "stroke-linejoin": "round"}, ...d.map(p => sv("path", {d: p})));
+  let input, attachBtn, clearBtn, fileInput, attsEl, el = null;
+  if (opts.els) {
+    ({input, attach: attachBtn, clear: clearBtn, file: fileInput, atts: attsEl} = opts.els);
+  } else {
+    input = h("div", {contenteditable: "true", role: "textbox", "aria-multiline": "true",
+      "aria-label": opts.label || "Message", class: "pbox-input", "data-placeholder": opts.placeholder || ""});
+    attachBtn = h("button", {type: "button", class: "tbtn", "aria-label": "Attach files"},
+      icon(2, "M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"));
+    clearBtn = h("button", {type: "button", class: "tbtn hidden", "aria-label": "Clear"}, icon(2.2, "M18 6L6 18M6 6l12 12"));
+    fileInput = h("input", {type: "file", multiple: "", class: "hidden"});
+    attsEl = h("div", {class: "attrow"});
+    el = h("div", {class: "pbox"}, attsEl, h("div", {class: "tbox"}, input, attachBtn, clearBtn), fileInput);
+  }
+  input = richBox(input);
+  if (opts.placeholder != null) input.placeholder = opts.placeholder;
+  let atts = [], gen = 0;
+  const uploaded = () => atts.filter(a => a.path);
+  const outgoingText = () => [input.value.trim(), uploaded().map(a => "Attached: " + a.path).join("\n")].filter(Boolean).join("\n\n");
+  const toggle = () => {   // the paperclip shows while the box is empty (files go before the words), a cross once there's text
+    attachBtn.classList.toggle("hidden", input.value !== "");
+    clearBtn.classList.toggle("hidden", input.value === "");
+  };
+  const draw = () => {
+    attsEl.replaceChildren(...atts.map(a => h("span", {class: "attc" + (a.busy ? " busy" : "")},
+      ...(a.path && IMAGE.test(a.path) ? [h("img", {src: thumb(a.path), alt: ""})] : []),
+      h("span", {}, (a.path && IMAGE.test(a.path) ? "" : "📎 ") + a.name + (a.busy ? " · uploading…" : " · " + fmtSize(a.size))),
+      ...(a.busy ? [] : [h("button", {type: "button", "aria-label": "Remove " + a.name,
+        onclick: () => { atts = atts.filter(x => x !== a); changed(); }}, "✕")]))));
+    toggle();
+  };
+  const changed = () => { draw(); if (opts.onAttachments) opts.onAttachments(); };
+  // replacing the list (the composer switching session) bumps gen, so an upload that lands after the switch is dropped
+  const setAttachments = list => { gen++; atts = Array.isArray(list) ? list.filter(a => a && a.path).map(a => ({...a})) : []; changed(); };
+  const add = files => {
+    for (const f of [...files]) {
+      const a = {name: f.name, busy: true}, g = gen;
+      atts.push(a); draw();
+      Promise.resolve(opts.upload ? opts.upload(f) : Promise.reject(new Error("attachments aren't accepted here")))
+        .then(r => { if (g === gen) Object.assign(a, {busy: false, path: r.path, size: r.size}); })
+        .catch(e => { if (g === gen) { atts = atts.filter(x => x !== a); say(`${f.name} not attached: ${e.message}`); } })
+        .finally(() => { if (g === gen) changed(); });
+    }
+  };
+  attachBtn.onclick = () => { if (!input.value) fileInput.click(); };   // attachments come before the message
+  clearBtn.onclick = () => { input.value = ""; toggle(); if (opts.onInput) opts.onInput(); input.focus(); };   // the ✕ clears the words; files keep their own remove buttons
+  fileInput.onchange = () => { const fs = [...fileInput.files]; fileInput.value = ""; add(fs); };
+  input.addEventListener("input", () => { toggle(); if (opts.onInput) opts.onInput(); });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+      e.preventDefault();
+      if (opts.onSubmit) opts.onSubmit(outgoingText(), uploaded());
+    }
+  });
+  toggle();
+  return {el, input, attach: attachBtn, clear: clearBtn,
+    attachments: uploaded, hasBusy: () => atts.some(a => a.busy),
+    setAttachments, outgoingText, sync: toggle,
+    clearAll: () => { input.value = ""; gen++; atts = []; changed(); },
+    focus: o => input.focus(o)};
+}
+
 // ---------------------------------------------------------------- composer
-const input = richBox($("input"));
+const box = promptBox({
+  els: {input: $("input"), attach: $("attach"), clear: $("clear"), file: $("file"), atts: $("atts")},
+  upload: async f => {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(view)}/attachments`, {method: "POST", body: f,
+      headers: {"Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(f.name)}});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return {path: j.path, size: j.size};
+  },
+  onInput: () => { try { localStorage.setItem(draftKey(), input.value); } catch (e) {} autosize(true); picker(); syncSend(); $("quick").classList.toggle("hold", !!input.value.trim()); },
+  onAttachments: () => { saveAtts(); syncSend(); },
+  onSubmit: () => { if (!$("send").disabled) sendNow(); },
+});
+const input = box.input;
 const draftKey = () => "grovy-draft:" + view;
 // A long message gets the whole screen: by itself once it outgrows the box (unless shrunk back for this draft), or
 // with the ⤢ button that shows from a few lines on. It goes back to the small box when sent, cleared or left.
@@ -1809,36 +1966,31 @@ function autosize(grow) {   // also swaps the text box's paperclip (empty) for i
     if (grow && input.value && input.scrollHeight + 2 > max && !shrunk) setFull(true);
   }
   $("expand").classList.toggle("hidden", !isFull() && input.scrollHeight <= 90);   // from about three lines
-  $("attach").classList.toggle("hidden", input.value !== "");
-  $("clear").classList.toggle("hidden", input.value === "");
+  box.sync();   // the box's own paperclip/cross swap
 }
 $("expand").onclick = () => {
   const on = !isFull();
   shrunk = !on; setFull(on); autosize();
   if (on) input.focus({preventScroll: true});   // shrinking mustn't pop the keyboard
 };
-$("clear").onclick = () => {
-  input.value = ""; try { localStorage.removeItem(draftKey()); } catch (e) {}
-  autosize(); picker(); input.focus();
-};
-input.addEventListener("input", () => { try { localStorage.setItem(draftKey(), input.value); } catch (e) {} autosize(true); });
+// the box's ✕ (box.clearAll via onInput below) also drops this session's saved draft
 let canStop = false;   // Claude is working with no dialog pending: an empty box turns Send into Stop
 function syncSend() {
-  const typed = !!input.value.trim() || atts.some(a => a.path);
+  const typed = !!input.value.trim() || box.attachments().length;
   const mode = canStop && !typed ? "stop" : cur && cur.state === "working" ? "steer" : "send";
   const b = $("send");
   b.classList.toggle("stop", mode === "stop"); b.classList.toggle("steer", mode === "steer");
-  b.setAttribute("aria-label", mode === "stop" ? "Interrupt Claude" : mode === "steer" ? "Steer: Claude gets this at its next step" : "Send");
+  const stopLbl = cur && cur.state === "needs_input" ? "Dismiss the terminal dialog" : "Interrupt Claude";
+  b.setAttribute("aria-label", mode === "stop" ? stopLbl : mode === "steer" ? "Steer: Claude gets this at its next step" : "Send");
   const lbl = b.getAttribute("aria-label");   // the shortcut sends (not stop/interrupt), and only a keyboard has it
   b.title = mode !== "stop" && finePointer.matches ? lbl + " (" + comboLabel("Ctrl+Enter") + ")" : lbl;
 }
-input.addEventListener("input", syncSend);
 $("send").onclick = () => $("send").classList.contains("stop") ? interrupt() : sendNow();
 async function sendNow() {
-  if (atts.some(a => a.busy)) return say("Wait for the attachments to finish uploading.");
-  const files = atts.filter(a => a.path), typed = input.value;
+  if (box.hasBusy()) return say("Wait for the attachments to finish uploading.");
+  const files = box.attachments(), typed = input.value;
   if ((!typed.trim() && !files.length) || !view) return;
-  let text = [typed.trim(), files.map(a => "Attached: " + a.path).join("\n")].filter(Boolean).join("\n\n");
+  let text = box.outgoingText();
   text = sendHooks(text);   // extensions may change the text, or keep it from being sent
   if (text == null) return;
   if (files.length && /^[/!]/.test(text.trimStart()))   // checked on what is sent, after the extensions
@@ -1857,8 +2009,7 @@ async function sendNow() {
   $("send").disabled = true;
   try {
     await api(`/api/sessions/${encodeURIComponent(view)}/prompts`, {text, force});
-    input.value = ""; try { localStorage.removeItem(draftKey()); } catch (e) {} autosize(); $("picker").replaceChildren();
-    atts = []; saveAtts(); drawAtts();
+    box.clearAll(); try { localStorage.removeItem(draftKey()); } catch (e) {} autosize(); $("picker").replaceChildren();
     first = true;   // jump to the bottom to show the outgoing message
   } catch (e) { say("Not sent: " + e.message); }
   $("send").disabled = false;
@@ -1883,7 +2034,13 @@ async function askSide(question) {
 }
 
 async function interrupt() {
-  if (!view || !await ask("Interrupt Claude? (Same as pressing Esc in the terminal.)", "Interrupt", {danger: true})) return;
+  if (!view) return;
+  const dialog = cur && cur.state === "needs_input";   // dismissing a terminal dialog, not stopping a turn
+  const ok = await ask(dialog
+      ? "Dismiss the terminal dialog? Same as pressing Esc in the terminal; Claude's state then becomes uncertain."
+      : "Interrupt Claude? (Same as pressing Esc in the terminal.)",
+    dialog ? "Dismiss" : "Interrupt", {danger: true});
+  if (!ok) return;
   try { await api(`/api/sessions/${encodeURIComponent(view)}/interrupt`, {}); } catch (e) { say(e.message); }
   refresh();
 }
@@ -1899,43 +2056,18 @@ addEventListener("resize", syncToBottom);
 $("tobottom").onclick = () => scrollTo({top: document.documentElement.scrollHeight, behavior: "smooth"});
 
 // ---------------------------------------------------------------- attachments
-// Each file is uploaded as soon as it's picked, into a private temp folder every session may read; the message
-// then names their paths ("Attached: /path"), and Claude opens them with its own tools.
-let atts = [];   // {name, path, size} once uploaded, {name, busy: true} while uploading; per session, kept with the draft
+// The box (promptBox, above) owns the paperclip, the upload, the chips and the ✕; the composer only keeps this
+// session's uploaded files with its draft (localStorage) and restores them on the next visit. Each file is uploaded
+// as soon as it's picked, into a private temp folder every session may read; the sent message names their paths
+// ("Attached: /path"), and Claude opens them with its own tools.
 const attKey = () => "grovy-att:" + view;
-function saveAtts() { try { localStorage.setItem(attKey(), JSON.stringify(atts.filter(a => a.path))); } catch (e) {} }
+function saveAtts() { try { localStorage.setItem(attKey(), JSON.stringify(box.attachments())); } catch (e) {} }
 function loadAtts() {
-  try { atts = JSON.parse(localStorage.getItem(attKey()) || "[]"); } catch (e) { atts = []; }
-  if (!Array.isArray(atts)) atts = [];
-  drawAtts();
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(attKey()) || "[]"); } catch (e) { saved = []; }
+  box.setAttachments(Array.isArray(saved) ? saved : []);
 }
 const fmtSize = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB";
-function drawAtts() {
-  syncSend();
-  $("atts").replaceChildren(...atts.map(a => h("span", {class: "attc" + (a.busy ? " busy" : "")},
-    ...(a.path && IMAGE.test(a.path) ? [h("img", {src: attUrl(a.path), alt: ""})] : []),
-    h("span", {}, (a.path && IMAGE.test(a.path) ? "" : "📎 ") + a.name + (a.busy ? " · uploading…" : " · " + fmtSize(a.size))),
-    ...(a.busy ? [] : [h("button", {"aria-label": "Remove " + a.name,
-      onclick: () => { atts = atts.filter(x => x !== a); saveAtts(); drawAtts(); }}, "✕")]))));
-}
-$("attach").onclick = () => { if (!input.value) $("file").click(); };   // attachments come before the message
-$("file").onchange = () => {
-  const files = [...$("file").files], target = view;
-  $("file").value = "";
-  for (const f of files) {
-    const a = {name: f.name, busy: true};
-    atts.push(a); drawAtts();
-    fetch(`/api/sessions/${encodeURIComponent(target)}/attachments`, {method: "POST", body: f,
-      headers: {"Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(f.name)}})
-      .then(async r => {
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(j.error || r.statusText);
-        Object.assign(a, {busy: false, path: j.path, size: j.size});
-      })
-      .catch(e => { atts = atts.filter(x => x !== a); say(`${f.name} not attached: ${e.message}`); })
-      .finally(() => { if (view === target) { saveAtts(); drawAtts(); } });
-  }
-};
 
 // ---------------------------------------------------------------- slash commands
 // The picker offers only commands that are safe from the phone (skills, custom commands, /clear, /compact).
@@ -1955,8 +2087,7 @@ function picker() {
     }}, h("b", {}, "/" + c.name), c.description ? h("span", {}, c.description) : null))
     : [h("div", {class: "sys"}, "No phone-safe command matches. Menus like /model need the terminal.")]));
 }
-input.addEventListener("input", picker);
-input.addEventListener("input", () => $("quick").classList.toggle("hold", !!input.value.trim()));
+// (the box's onInput runs picker() and the quick-reply hold; see `const box = promptBox` above)
 
 // ---------------------------------------------------------------- quoting a selection
 // Selecting conversation text shows a Quote button docked above the message box. Copy is left to the system's
@@ -1965,12 +2096,23 @@ const quoteBtn = h("button", {id: "quotesel", class: "hidden"}, "❝ Quote selec
 $("hint").before(quoteBtn);
 let selText = "", selWho = "Claude", selHide = null;
 const QUOTABLE = ".u, .a, .agent, .wg, .err, .perm";
+const paneSheetOpen = () => sheetOpen() && $("sheet").classList.contains("pane");
+// What you can quote: text inside a conversation message, or — when a file is open in the reading pane — the file's
+// own text (a normal modal sheet sits outside #main, so selecting in it still yields nothing, as before).
 function selectedText() {
   const sel = getSelection();
-  if (!sel || sel.isCollapsed || !sel.rangeCount || !view) return "";
-  const inMsg = n => { const el = n && (n.nodeType === 1 ? n : n.parentElement); return el && $("main").contains(el) && el.closest(QUOTABLE); };
-  const box = inMsg(sel.anchorNode);
-  if (!box || !inMsg(sel.focusNode)) return "";
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return "";
+  const elOf = n => n && (n.nodeType === 1 ? n : n.parentElement);
+  const a = elOf(sel.anchorNode), f = elOf(sel.focusNode);
+  if (!a || !f) return "";
+  if (paneSheetOpen() && $("sheetbody").contains(a) && $("sheetbody").contains(f)) {
+    const t = $("sheetbody").querySelector("[data-quote], h2");   // the pane's title names what is being quoted
+    selWho = t ? (t.getAttribute("data-quote") || t.textContent.trim()) : "File";
+    return sel.toString().trim();
+  }
+  if (!view) return "";
+  const box = a.closest(QUOTABLE);
+  if (!box || !$("main").contains(a) || !$("main").contains(f) || !f.closest(QUOTABLE)) return "";
   selWho = box.closest(".u") ? "You" : "Claude";
   return sel.toString().trim();
 }
@@ -1997,7 +2139,7 @@ function quoteInto(text, who) {   // add "> Who:" and the quoted lines to the dr
 // With a mouse on a wide screen, letting go of a selection in a message shows Quote and Copy right above it.
 function closeSelbar() { $("selbar").classList.add("hidden"); $("selbar").replaceChildren(); }
 document.addEventListener("pointerup", e => {
-  if (e.pointerType !== "mouse" || e.button !== 0 || !wide.matches || sheetOpen() || viewing) return;
+  if (e.pointerType !== "mouse" || e.button !== 0 || !wide.matches || (sheetOpen() && !paneSheetOpen()) || viewing) return;
   setTimeout(() => {   // after the browser has settled the selection (a click inside it clears it)
     const text = selectedText(), who = selWho, sel = getSelection();
     if (!text || !sel.rangeCount) return closeSelbar();
@@ -2029,11 +2171,17 @@ quoteBtn.onclick = () => {
 let sheetDone = null;   // resolves the open ask() with false when the sheet is dismissed any other way
 let sheetReturn = null;   // what had focus before a sheet opened; it gets it back when the sheet closes
 const sheetOpen = () => !$("sheet").classList.contains("hidden");
-function openSheet(...kids) { if (sheetDone) { const d = sheetDone; sheetDone = null; d(false); }
+// A leading plain-object argument (not a DOM node or array) is options: {pane:true} makes a tall reading pane
+// (full-height on the right on a wide screen) instead of the centred dialog — for long content like a file's text.
+function openSheet(...kids) { let opts = {};
+  if (kids[0] && typeof kids[0] === "object" && !Array.isArray(kids[0]) && !(kids[0] instanceof Node)) opts = kids.shift();
+  if (sheetDone) { const d = sheetDone; sheetDone = null; d(false); }
   if (!sheetOpen()) sheetReturn = document.activeElement;
-  $("sheetbody").replaceChildren(...kids.flat().filter(k => k != null && k !== false)); $("sheet").classList.remove("hidden");
+  $("sheetbody").replaceChildren(...kids.flat().filter(k => k != null && k !== false));
+  $("sheet").classList.toggle("pane", !!opts.pane); $("sheet").classList.remove("hidden");
+  document.body.classList.toggle("paneopen", !!opts.pane);
   focusSheet(); }
-function closeSheet() { const was = sheetOpen(); $("sheet").classList.add("hidden"); $("sheetbody").replaceChildren();
+function closeSheet() { const was = sheetOpen(); $("sheet").classList.add("hidden"); $("sheet").classList.remove("pane"); document.body.classList.remove("paneopen"); $("sheetbody").replaceChildren();
   if (sheetDone) { const d = sheetDone; sheetDone = null; d(false); }
   if (was && sheetReturn && sheetReturn.isConnected && sheetReturn !== document.body) sheetReturn.focus({preventScroll: true});
   sheetReturn = null; }
@@ -2087,6 +2235,7 @@ const BUILTIN_SHORTCUTS = [
   {combo: "Ctrl+Enter", label: "Send message"},
   {combo: "Alt+ArrowUp", label: "Previous session"},
   {combo: "Alt+ArrowDown", label: "Next session"},
+  {combo: "Alt+S", label: "New session"},
   {combo: "Escape", label: "Close a sheet, the page viewer, or full screen"},
 ];
 
@@ -2133,10 +2282,10 @@ function sessionMenu() {
 // home screen gives both, grouped. The command palette gathers whichever apply now, plus jumps to any session or page.
 // extension items keep their own section if they set one, else fall under the button they live on, so a right-click
 // (which groups by section) keeps New session next to New issue, and the settings together.
-const newCmds = () => [{label: "New session", section: "New", run: () => { closeSheet(); newSession(); }},
+const newCmds = () => [{label: "New session", section: "New", combo: "Alt+S", run: () => { closeSheet(); newSession(); }},
   ...extCmds("new").map(c => ({...c, section: c.section || "New"}))];
 const settingsCmds = () => [...extCmds("home").map(c => ({...c, section: c.section || "grovy"})),
-  themeCmd(), extensionsCmd(), shortcutsCmd(), loginCmd()].filter(Boolean);
+  modelCmd(), themeCmd(), extensionsCmd(), shortcutsCmd(), loginCmd()].filter(Boolean);
 // ⋯ → Settings → Keyboard shortcuts: grovy's own, plus any an extension added with grovy.key (its label, else the
 // combo alone). Only worth offering with a keyboard, so it's left off the menu on a touch screen.
 const shortcutsCmd = () => finePointer.matches
@@ -2192,6 +2341,32 @@ function themeSheet() {
       name || "default")),
     h("p", {class: "sub", style: "color:var(--mut);font-size:13px"},
       "For every device. Add your own as ~/.config/grovy/themes/NAME.css (see docs/customize.md)."));
+}
+// ⋯ → Model: the model grovy starts sessions with on this machine (`claude --model`), or Claude Code's own choice.
+// New session can pick another for one session. Kept for every device; running sessions get it on ⋯ → Update session.
+const modelCmd = () => ({label: "Model", section: "grovy", sub: "For new sessions", run: modelSheet});
+const modelName = (m, choices) => { const c = (choices || []).find(c => c.id === m); return c ? c.label : m; };
+async function modelSheet() {
+  let info;
+  try { info = await api("/api/model"); } catch (e) { return say(e.message); }
+  const cur = info.model || null;
+  const save = async model => {
+    try { await api("/api/model", {model}); modelSheet(); }   // drawn again, with the choice marked
+    catch (e) { say("Couldn't change it: " + e.message); }
+  };
+  const known = info.choices.some(c => c.id === cur);
+  const other = h("input", {class: "field", placeholder: "another model, e.g. opus or claude-opus-5-5[1m]",
+    autocapitalize: "off", autocorrect: "off", spellcheck: "false"});
+  if (cur && !known) other.value = cur;
+  const opt = (id, label, sub) => h("button", {class: "opt" + (id === cur ? " sel" : ""), onclick: () => save(id)},
+    label, sub ? h("div", {class: "sub"}, sub) : null);
+  openSheet(h("h2", {}, "Model"),
+    opt(null, "Claude Code's default", "What your Claude Code settings pick"),
+    ...info.choices.map(c => opt(c.id, c.label, c.id)),
+    h("div", {class: "lbl"}, "Other"), h("div", {style: "display:flex;gap:10px"}, other,
+      h("button", {class: "btn allow", onclick: () => other.value.trim() && save(other.value.trim())}, "Use")),
+    h("p", {class: "sub", style: "color:var(--mut);font-size:13px"},
+      "For sessions started from now on, on this machine. A running session switches on ⋯ → Update session."));
 }
 const extensionsCmd = () => ({label: "Extensions", section: "grovy", sub: "Turn parts of grovy on or off", run: extensionsSheet});
 function extensionsSheet() {   // the switches save at once (for every device); they apply when the page reloads
@@ -2367,7 +2542,7 @@ function palScore(q, it) {   // null: no match; higher is better. A substring be
 function cmdRow(it, on, pick) {
   return h("button", {class: "item cmdrow" + (on ? " on" : ""), onclick: () => pick(it)},
     h("div", {style: "flex:1;min-width:0"}, it.label, it.sub ? h("div", {class: "sub"}, it.sub) : null),
-    it.section ? h("span", {class: "cmdsec"}, it.section) : null);
+    ...keyHint(it), it.section ? h("span", {class: "cmdsec"}, it.section) : null);
 }
 function palette() {
   if (document.querySelector("#sheet .cmdp")) return;   // already open (Ctrl+K again, or its own menu item)
@@ -2435,9 +2610,16 @@ async function newSession(state = {}) {
   if (picked && !name.value) name.value = unique(base(picked));   // back from an extension's step with a folder chosen
   const convs = h("div", {});
   const ask = h("input", {type: "checkbox"}); ask.checked = !!state.ask;
+  // Model: ⋯ → Model's default (this machine's; a peer's own isn't known here), or one for this session only.
+  let minfo = {model: null, choices: []};
+  if (!machine) try { minfo = await api("/api/model"); } catch (e) { /* the picker still offers the default */ }
+  const model = h("select", {class: "field", "aria-label": "Model"},
+    h("option", {value: ""}, "Default" + (machine ? "" : ": " + (minfo.model ? modelName(minfo.model, minfo.choices) : "Claude Code's"))),
+    ...minfo.choices.map(c => h("option", {value: c.id}, c.label)));
+  model.value = state.model && [...model.options].some(o => o.value === state.model) ? state.model : "";
   const go_ = h("button", {class: "btn allow", disabled: ""}, "Start fresh");
   const note = h("div", {class: "note"});
-  const keep = () => ({picked, name: name.value, auto: !!name.dataset.auto, ask: ask.checked, machine});
+  const keep = () => ({picked, name: name.value, auto: !!name.dataset.auto, ask: ask.checked, model: model.value, machine});
   const valid = () => { go_.disabled = !(picked && /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(name.value) && !taken.has(name.value)); };
   const loadConvs = async () => {
     convs.replaceChildren(h("div", {class: "sub", style: "color:var(--mut);font-size:13px;margin:0 0 10px"}, "Loading conversations…"));
@@ -2464,11 +2646,12 @@ async function newSession(state = {}) {
   name.oninput = () => { delete name.dataset.auto; valid(); };
   go_.onclick = async () => {
     go_.disabled = true; note.textContent = "Starting Claude…";
-    try { await api("/api/sessions", {name: full(name.value), path: picked, ask: ask.checked}); closeSheet(); go("#/s/" + full(name.value)); }
+    try { await api("/api/sessions", {name: full(name.value), path: picked, ask: ask.checked, ...(model.value ? {model: model.value} : {})});
+          closeSheet(); go("#/s/" + full(name.value)); }
     catch (e) { note.className = "errline"; note.textContent = e.message; valid(); }
   };
   valid(); if (picked) loadConvs();
-  const pick = m => { if (m !== machine) newSession({ask: ask.checked, machine: m}); };
+  const pick = m => { if (m !== machine) newSession({ask: ask.checked, model: model.value, machine: m}); };
   const where = machines.length ? [h("div", {class: "lbl"}, "Machine"), h("div", {class: "machines"},
     h("button", {class: "btn" + (machine ? "" : " sel"), onclick: () => pick(null)}, host),
     machines.map(m => h("button", {class: "btn" + (m.name === machine ? " sel" : ""), onclick: () => pick(m.name)},
@@ -2476,7 +2659,7 @@ async function newSession(state = {}) {
   openSheet(h("h2", {}, "New session"), ...where, state.err ? h("div", {class: "errline"}, state.err) : null,
     h("div", {class: "lbl"}, "Folder (ones Claude already trusts)"), folderPick,
     ...(picked && !folders.some(f => f.path === picked) ? [h("div", {class: "note", style: "margin-top:8px"}, "Starting in " + picked)] : []), convs,
-    h("div", {class: "lbl"}, "Name"), name,
+    h("div", {class: "lbl"}, "Name"), name, h("div", {class: "lbl"}, "Model"), model,
     h("label", {class: "toggle"}, ask, "Ask before running tools"), note, h("div", {class: "row"}, go_));
 
   // ---- preview of one past conversation, then continue / fork / jump
@@ -2490,7 +2673,7 @@ async function newSession(state = {}) {
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(nm.value)) return fail("Name: letters, digits, - and _ only.");
       if (taken.has(nm.value)) return fail(`A session named "${nm.value}" already exists: pick another name.`);
       msg.className = "note"; msg.textContent = fork ? "Forking…" : "Starting Claude…";
-      try { await api("/api/sessions", {name: full(nm.value), path: st.picked, ask: ask2.checked, resume: c.id, fork}); closeSheet(); go("#/s/" + full(nm.value)); }
+      try { await api("/api/sessions", {name: full(nm.value), path: st.picked, ask: ask2.checked, resume: c.id, fork, ...(st.model ? {model: st.model} : {})}); closeSheet(); go("#/s/" + full(nm.value)); }
       catch (e) { fail(e.message); }
     };
     const inCcs = c.open_in && c.open_in.startsWith("grovy:"), inTerm = c.open_in === "terminal";
@@ -2663,12 +2846,16 @@ function press(btn, label = btn.textContent, sub = null, danger = false) {
 }
 function copyQuiet(text) { copyText(String(text), h("span")); }
 const userCtx = text => [{label: "Copy", run: () => copyQuiet(text)}, {label: "Quote", run: () => quoteInto(text, "You")}];
+// a descriptor's shortcut (combo), drawn at the right of its row, only with a keyboard (spread it: [] or [kbd])
+const keyHint = e => e.combo && finePointer.matches ? [h("kbd", {class: "khint"}, comboLabel(e.combo))] : [];
 function ctxEntry(e) {   // -> {section, node}
   if (!e) return null;
   if (e instanceof Node) return {node: e};
   if (e.node !== undefined) return e;
-  return {section: e.section, node: h("button", {class: "item" + (e.danger ? " danger" : ""), ...(e.disabled ? {disabled: ""} : {}),
-    onclick: () => { try { e.run(); } catch (err) { showError(err); } }}, e.label, e.sub ? h("div", {class: "sub"}, e.sub) : null)};
+  const kb = keyHint(e), text = [e.label, e.sub ? h("div", {class: "sub"}, e.sub) : null];
+  return {section: e.section, node: h("button", {class: "item" + (e.danger ? " danger" : "") + (kb.length ? " haskey" : ""),
+    ...(e.disabled ? {disabled: ""} : {}), onclick: () => { try { e.run(); } catch (err) { showError(err); } }},
+    ...(kb.length ? [h("div", {style: "flex:1;min-width:0"}, ...text), ...kb] : text))};
 }
 function closeCtx() { const c = $("ctx"); if (c.classList.contains("hidden")) return; c.classList.add("hidden"); c.replaceChildren(); }
 function openCtx(x, y, title, entries) {
@@ -2763,7 +2950,7 @@ input.addEventListener("keydown", e => {
     e.preventDefault(); (hits[i < 0 ? 0 : i]).click();   // Tab or Enter completes the highlighted command (the first by default)
     return;
   }
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!$("send").disabled) sendNow(); return; }
+  // Ctrl/Cmd+Enter to send is the box's own (promptBox, onSubmit); here we only drive the slash-command picker and Esc
   if (e.key === "Escape" && !sheetOpen() && !viewing) {
     if ($("picker").childElementCount) $("picker").replaceChildren();
     else if (isFull()) $("expand").click();
@@ -2779,6 +2966,9 @@ document.addEventListener("keydown", e => {
   if ((e.key === "k" || e.key === "K") && !e.altKey && !e.shiftKey && (MOD === "⌘" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
     e.preventDefault(); if (!e.repeat && !sheetOpen()) palette(); return;   // not over an open sheet (don't cancel a dialog)
   }
+  // New session (the ＋ menu's own item): Alt+S, from anywhere but over an open sheet. Option+S types "ß" on a Mac,
+  // so match the physical key as combosOf does.
+  if (combos.includes("Alt+S")) { e.preventDefault(); if (!e.repeat && !sheetOpen()) newSession(); return; }
   const a = document.activeElement;
   if (e.key === "Escape") {
     if (sheetOpen()) { e.preventDefault(); return closeSheet(); }
@@ -2897,7 +3087,7 @@ function extCmds(where) {   // command descriptors for each extension grovy.menu
   const match = m => m.where === where || (m.where === "both" && where !== "new");
   return ext.menu.filter(m => match(m) &&
                              (!m.when || runExt("menu " + m.label, m.when, cur ? structuredClone(cur) : null) === true)).map(m =>
-    ({label: m.label, sub: m.sub, section: m.section,
+    ({label: m.label, sub: m.sub, section: m.section, combo: m.combo,
       run: () => { closeSheet(); runExt("menu " + m.label, m.run, view); }}));
 }
 // render {section, node} entries grouped under headers: the named sections first in order, then any others as they
@@ -2979,7 +3169,7 @@ window.grovy = Object.freeze({
   h, md, api,
   ask: (msg, ok, opts) => ask(msg, ok, opts),   // -> Promise<boolean>
   say: msg => say(msg),
-  sheet: (...kids) => openSheet(...kids), closeSheet,
+  sheet: (...kids) => openSheet(...kids), closeSheet,   // a leading {pane:true} opens a tall reading pane instead
   // a searchable, sortable list for picking one item; returns the node to drop in a sheet (see pickList above for opts)
   picker(opts) {
     if (!opts || !Array.isArray(opts.items)) throw new Error("grovy.picker: opts.items must be an array");
@@ -2994,6 +3184,17 @@ window.grovy = Object.freeze({
   slot(name) {   // a place in the page to put your own things: "composer" (above the message box, below the replies)
     if (!SLOTS[name]) throw new Error(`grovy.slot: unknown slot "${name}" (${Object.keys(SLOTS).join(", ")})`);
     return $(SLOTS[name]);
+  },
+  // the message box as a reusable component (the same one grovy uses): the markdown-as-you-type box, a 📎 attach
+  // button with upload + file chips, a ✕ clear button, and Ctrl/Cmd+Enter to submit. Returns {el, input, focus(),
+  // clearAll(), attachments(), outgoingText(), setAttachments(list), hasBusy(), sync()}; put .el in your own UI.
+  // opts: placeholder, label, upload(file)->Promise<{path,name,size}>, onSubmit(text, atts), onInput(),
+  // onAttachments(), thumb(path)->url. See extensions/issues.js and examples/custom.js.
+  promptBox(opts = {}) {
+    if (opts == null || typeof opts !== "object") throw new Error("grovy.promptBox: opts must be an object");
+    for (const k of ["upload", "onSubmit", "onInput", "onAttachments", "thumb"]) if (opts[k] != null) fnArg(opts[k], "grovy.promptBox " + k);
+    return promptBox({placeholder: opts.placeholder, label: opts.label, upload: opts.upload, thumb: opts.thumb,
+      onSubmit: opts.onSubmit, onInput: opts.onInput, onAttachments: opts.onAttachments});   // no els: builds its own box
   },
   get session() { return view; },                                    // the open session's name, or null on the home screen
   get state() { return cur ? structuredClone(cur) : null; },          // a copy of its state, as grovyd sent it
@@ -3019,14 +3220,23 @@ window.grovy = Object.freeze({
   // ＋ button, for things to start) or "both" (session + home); when(state): shown only when it returns true (state:
   // the open session's, or null on the home screen); section: a header to group it under in the session menu
   // ("Conversation", "Session", or any name of your own). Every item also turns up in the command palette (Ctrl/⌘+K).
+  // key: a shortcut for it (written as for grovy.key), shown at the right of the item on a keyboard and in the
+  // shortcuts list; it runs the item only where the item would be offered (when() true; a session open for "session"),
+  // and not over an open sheet.
   math(render) {   // draws the math in replies: render(tex, display) returns a node, or throws (the TeX then shows as written)
     MATH = fnArg(render, "grovy.math");
     if (booted) { cache.clear(); refresh(); }
   },
-  menu(label, run, {where = "session", sub = "", section = "", when = null} = {}) {
+  menu(label, run, {where = "session", sub = "", section = "", when = null, key = ""} = {}) {
     if (!["session", "home", "new", "both"].includes(where)) throw new Error(`grovy.menu: where must be "session", "home", "new" or "both"`);
-    ext.menu.push({label: String(label), run: fnArg(run, "grovy.menu"), where, sub: String(sub), section: String(section),
-                   when: when == null ? null : fnArg(when, "grovy.menu when")});
+    const m = {label: String(label), run: fnArg(run, "grovy.menu"), where, sub: String(sub), section: String(section),
+               when: when == null ? null : fnArg(when, "grovy.menu when"), combo: key ? normCombo(key, {who: "grovy.menu"}) : ""};
+    ext.menu.push(m);
+    if (m.combo) ext.keys.push({combo: m.combo, label: m.label, run: () => {
+      if (sheetOpen() || (where === "session" && !view)) return;
+      if (m.when && runExt("menu " + m.label, m.when, cur ? structuredClone(cur) : null) !== true) return;
+      runExt("menu " + m.label, m.run, view);
+    }});
   },
   // right-click items for a node you drew (a mouse only): items() returns [{label, run, sub, danger, disabled}]
   contextMenu(node, items) {

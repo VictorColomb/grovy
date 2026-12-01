@@ -18,7 +18,7 @@ claude ──hooks──► grovy hook NAME ──unix socket──► grovyd �
 | `sw.js` | the service worker, served at `/sw.js`: shows push notifications and opens their session; caches nothing |
 | `plugins/` | built-in daemon plugins (`git.py`, `push.py`), written against the plugin `Api` like a user's own |
 | `themes/` | built-in themes for ⚙ → Theme (`nature.css`), CSS like a user's own (see "Making it yours") |
-| `tests/test_grovy.py`, `tests/test_peers.py` | unit + tmux integration tests (`python3 -m unittest discover -s tests`) |
+| `tests/` (`test_state`/`perms`/`prompts`/`sessions`/`cli`/`plugins`/`http`/`frontend`.py, `test_peers.py`; shared bootstrap in `tests/_base.py`) | unit + tmux integration tests (`python3 -m unittest discover -s tests`) |
 | `examples/` | systemd unit, Telegram notify script, the generated hook config |
 | `assets/` | icon sizes and the home-screen backdrop, from [grove](https://github.com/Garfield1002/grove), served without the token from an allowlist (`ASSETS` in `grovyd.py`); `logo.png` is only for the README, not served |
 
@@ -34,6 +34,18 @@ claude ──hooks──► grovy hook NAME ──unix socket──► grovyd �
 with the user's settings, so existing hooks keep working. Claude processes not started by grovy are unaffected.
 The SessionStart hook adds the widget/page guide (`WIDGET_GUIDE`, about 450 tokens) as `additionalContext`, followed
 by the user's own `~/.config/grovy/instructions.md` if there is one (see "Making it yours").
+
+**Model.** ⚙ → *Model* picks the model grovy starts sessions with on this machine: `claude --model NAME`, from a short
+list (`claude.MODELS`, full ids, so a stale `"model": "opus"` alias in the user's settings can't pick an older one) or
+any name typed in (`claude.MODEL_RE`: never starting with `-`, so it can't become a flag), or none for Claude Code's
+own choice. `GET`/`POST /api/model` read and save it to `model.json` in the state dir (under a lock), for every device.
+`sessions.start_session` adds it to the command line (`claude.model_args`) without remembering it in the registry's
+`args`, so a resume or ⋯ → Update session starts with whatever the default is then; this covers the phone, `grovy
+new`, issues and new projects alike. *New session* also has a Model select (`POST /api/sessions {model}`) for one
+session: that `--model` is remembered with the session's args and wins over the default, as does a `--model` given
+to `grovy new`. Side questions (`sidequery.run`, its own `claude -p`) take the default too, not a session's own
+pick. A peer's sessions use the peer's own default (the select offers the hub's list, and only "Default" by
+name). `/model` typed in the terminal changes a running session until it restarts.
 
 ## Network access and the token
 
@@ -199,6 +211,7 @@ Settings entry disappears); point it at a fork's tags with `GROVY_UPDATE_REPO=ow
 | `GROVY_TERMINAL` | `off` | `on` = another machine (this one's trunk) may open a terminal on this machine's sessions (`grovy attach pc:NAME`, see "Other machines") |
 | `GROVY_HOME` | `$XDG_CONFIG_HOME/grovy` → `~/.config/grovy` | your own files: `custom.css`/`custom.js`, `themes/`, `instructions.md`, `plugins/`, `peers.json` (`GROVY_CONFIG_DIR` is the older name; `GROVY_HOME` wins). Passed on to sessions started from it |
 | `GROVY_PERMISSION_TIMEOUT` | `600` | seconds a permission waits for the phone (fixed per session at `grovy new`) |
+| `GROVY_PERMISSION_TIMEOUT_FALLBACK` | `park` | what a timed-out request does: `park` auto-declines (turn ends, session goes idle, phone stays in control); `terminal` hands it to Claude's terminal dialog (for users at a terminal) |
 | `GROVY_CLAUDE` | `claude` | claude executable |
 | `GROVY_PROJECTS_DIR` | `~/dev` | where ＋ → New project makes projects |
 | `GROVY_NOTIFY_CMD` | unset | command run with a short message on stdin (see below) |
@@ -255,12 +268,13 @@ the repo, so updates never conflict with it. `grovy setup` installs commented te
 
 * **Built-in extensions** are `extensions/*.js` in the grovy folder, loaded in file-name order right after grovy's own
   script. They are ordinary features written against `window.grovy` only: `context-bar.js` (the line above the message
-  box, see "Status info"), `git.js` (see "Git"), `issues.js` (see "Issues"), `links.js` (http(s) links in replies get an icon and a tint; a bare address shows as
+  box, see "Status info"), `git.js` (see "Git"), `doc.js` (see "Document notes"), `overleaf.js` (see "Overleaf"), `issues.js` (see "Issues"), `links.js` (http(s) links in replies get an icon and a tint; a bare address shows as
   its host and its path (faint), the middle of a long one cut, set like code and like git.js's links, the full address as the title; inline code that is
   exactly an address becomes a link, `target=_blank` and `rel=noopener noreferrer` like markdown's; the address is read
   with `URL()` and only http(s) is touched), `math.js` (see "Math"), `swatch.js` (a dot of the colour in front of inline code that is exactly a hex colour,
   `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`: the only thing put in its `style`, after that check; code blocks are left
-  alone) and `widgets.js` (the widget types, see "Widgets"). Each registers with `grovy.extension(name, setup, {about})`; the setups run at start-up,
+  alone), `widgets.js` (the widget types, see "Widgets") and `help.js` (⚙ → Help: short reading-pane guides to grovy's
+  features drawn from markdown with `grovy.md`, one entry per topic, starting with the issue loop). Each registers with `grovy.extension(name, setup, {about})`; the setups run at start-up,
   after `custom.js`, so `grovy.disable(name)` there turns one off (or replace it: disable it and copy it under another
   name).
 * **⚙ → Extensions** (the home screen's cog, `index.html`) lists every named extension with its `about` line and a switch. A switch
@@ -428,9 +442,19 @@ socket and blocks while the phone shows the tool name and full input (Bash comma
   answer a dialog that no longer exists.
 * The first decision wins; later or concurrent ones get HTTP 409. The UI only reports `delivered`
   after the hook has actually written the decision.
-* If the daemon is down, crashes, or the request isn't answered within `GROVY_PERMISSION_TIMEOUT`, the hook
-  exits 0 **with no output**, and Claude's normal terminal dialog takes over. **Nothing is ever approved
-  by default.**
+* If the daemon is down or crashes, the hook exits 0 **with no output**, and Claude's normal terminal dialog
+  takes over. **Nothing is ever approved by default.**
+* **Timeout (`GROVY_PERMISSION_TIMEOUT`): `park` by default, so an unanswered request never leaves the chat
+  blocked.** grovy auto-declines with a message telling Claude the user is away on their phone, to not take
+  irreversible actions and to wind down — so Claude's turn can end and the session return to `idle`, where the
+  phone is in control, rather than blocking on a terminal dialog. (The decline only *asks* Claude to stop; it
+  may instead try another path and raise a fresh request — which parks the same way, so each step is a safe
+  deny, never a block.) The request stays in the transcript (shown as "no answer in time — declined/skipped"),
+  so the user reads it later and replies with an ordinary message. This matters because a grovy user often has
+  **no terminal to fall back to**, and a chat blocked overnight on a dialog nobody can reach is the worst case.
+  A decline never approves anything, so the invariant holds. `GROVY_PERMISSION_TIMEOUT_FALLBACK=terminal`
+  restores the old behaviour (no opinion → Claude's terminal dialog) for users who do sit at a terminal. The
+  "hook went away" case (answered in the terminal, or Claude moved on) is always no-opinion, never parked.
 * No "always allow" and no rule changes. Your permission rules, deny rules and mode still apply first, so the
   web page only ever sees what Claude would have asked you anyway. In auto mode that's much less.
 
@@ -439,7 +463,8 @@ structured questions. The phone shows a question card: option buttons, multi-sel
 "type your own" field. Tapping only selects; nothing is sent until **Send answer**. The answer goes back as
 `decision.behavior = "allow"` with `updatedInput.answers = {question: answer}`, and **Skip** sends a deny telling
 Claude to use its judgment. Verified with real Claude 2.1.325, in auto and default mode, including free-text answers.
-The terminal picker stays live in parallel, and whichever is answered first wins.
+The terminal picker stays live in parallel, and whichever is answered first wins. A question that times out is
+parked like any other request (above): it's auto-skipped rather than left blocking.
 
 **Prompts.** Claude Code has no input API, so grovy types into the pane. Prompts up to 20,000 characters
 are **typed** in 64-character `send-keys -l` chunks with 15ms pauses, with `C-j` for newlines and every `;` sent as a
@@ -454,6 +479,9 @@ Longer prompts take the literal bracketed-paste path, with control characters st
 * Prompts are typed only when hook-derived state is `idle`/`error`, no permission is pending, the pane still
   belongs to that session (re-checked just before pasting), and no other web prompt is in flight.
   Otherwise they **queue**, survive daemon restarts (`prompts.json`), and are typed on the next `Stop`.
+  While typing, each chunk and the final Enter re-check `_still_safe`: a per-delivery `injecting` token (the
+  prompt's id, set when typing starts and cleared by **any** state change — a new turn, a restart, even a
+  mid-turn compaction) must still be ours, or typing aborts with Enter unsent.
 * Lifecycle: `queued` → `injected` (typed) → `submitted` (only when a matching `UserPromptSubmit` hook arrives).
   With no confirmation within 30s the prompt becomes `unconfirmed`. `/clear` and `/compact` emit no
   `UserPromptSubmit`; their receipt is `SessionStart` once they finish, so they get 10 minutes (compaction can
@@ -462,6 +490,7 @@ Longer prompts take the literal bracketed-paste path, with control characters st
 * Receipts, WhatsApp-style: ✓ `queued` (grovy has it); ✓✓ `injected` with `typed` set (Enter was pressed, so Delivered bubbles float the time and ticks right, on the last line when it fits (`.st.in`).
 * Full-screen message box: the box grows to 40% of the window, then takes the whole screen by itself while you type (not on opening a session with a long draft: the conversation shows first) (`#composer.full`, a fixed overlay; with `interactive-widget=resizes-content` the keyboard shrinks it rather than covering it). A ⤢ button in the box's top corner, shown from about three lines, toggles it by hand; shrinking a draft back keeps it small until the box is emptied. It returns to the small box when the message is sent or cleared, on switching session, and on Esc (after closing the `/` picker). While it's open the text runs edge to edge with no frame, a small "Message to NAME" title shares the top line with ⤡ and ✕ and send floats at the bottom right (the text gets bottom padding so its end can scroll clear of it); the reply chips, background-work line, hint, quote button and `composer` slot (the context bar) are hidden; the attachments and `/` picker stay. It pushes a history entry (`{full: 1}`, like the page viewer's), so the phone's back button shrinks it (and, like ⤡, keeps it small until the box empties); leaving full screen any other way pops that entry. It also shrinks when the session exits (its buttons are hidden then), sets `inert` on the header, sidebar and conversation while open, and on iOS (which ignores `interactive-widget`) follows `visualViewport` so the keyboard doesn't cover Send. The hint stays, cut to one line; attachments take at most a quarter of the height.
 * Markdown as you type: the message box (`richBox` in `index.html`) is a `contenteditable` (`plaintext-only` where the browser has it) that shows markdown the WhatsApp way, the markers kept and dimmed: bold, italic, strikethrough, `code`, code blocks, `> ` quotes, headings and list markers (`richSegs`, pure, its pieces always join back to the exact text, so a caret offset is the same before and after a re-render). It answers like the textarea it replaced (`value`, `placeholder`, `setSelectionRange`, `selectionStart/End`, `focus`, `input` events), so the composer code didn't change. It re-renders only when the styling must change (compared by signature: plain typing leaves the browser's DOM alone), never while a phone keyboard composes a word (`isComposing`; again at `compositionend`), and puts the caret back by text offset. Enter, paste (plain text only) and undo/redo are its own (`beforeinput`): a browser would insert divs or rich HTML, and its undo stack points at nodes a re-render replaced. Typing within a second is one undo step; text set by the page (a session's draft, a quote, cleared after sending) starts undo afresh, so it never brings back another session's draft. Ctrl+B and other format commands are refused: markdown is typed. A `<br>` ending the box or a browser-added line is padding, not a newline; a browser-added `<div>`/`<p>` line, even an empty one, starts a line of its own after anything before it. Undo puts the caret where that change began (the end of what the old and new text share), and the page setting the text, undo, or a blur also ends a composition that never sent `compositionend`. A pasted `text/uri-list` drops its `#` comment lines. At a boundary the caret goes outside a marker (after `**b**` you type plain text). Enter, paste and undo scroll the caret into view. Ctrl/Cmd+Z and Ctrl+Y / Ctrl+Shift+Z are handled on keydown (Chrome only sends undo's `beforeinput` when its own stack, always empty here, has something); a `compositionstart` flag also holds re-renders for keyboards that send `input` mid-word without `isComposing`. The text is read once per change (a `MutationObserver` marks it stale) and caret offsets are found by walking, not cloning: ~10 ms a key on an 18 KB draft on desktop Firefox. Tested in a real browser by `tests/richbox_check.js` (`TestRichBoxBrowser`: headless Firefox, verdict in the top-left pixel).
+* The prompt-input component: `richBox` plus its chrome — the 📎 attach button (upload + file chips), the ✕ clear button, and Ctrl/Cmd+Enter to submit — is one factory, `promptBox(opts)` in `index.html`, also exposed as `grovy.promptBox` so extensions get the same box. The message box *is* a `promptBox` (`const box = promptBox({els: …})` adopting the composer's existing `#input`/`#attach`/`#clear`/`#file`/`#atts`, so its CSS and the send/steer/stop button, `/` picker, full-screen and per-session drafts stay composer-only chrome around it); the New issue form (`extensions/issues.js`) builds a fresh one. The component owns the paperclip↔cross swap, the upload (via an `upload(file)` callback the caller points at its endpoint), the chips with their remove ✕, and `outgoingText()` (the typed text plus `Attached: <path>` lines, the one place that composition lives). An upload that finishes after the list is replaced (the composer switching session) is dropped (a generation counter), replacing the old per-upload `view===target` guard. The shared formatting styles moved from `#input` to a `.rtbox` class every `richBox` carries. The `promptBox` checks in `tests/richbox_check.js` cover it in a real browser.
 * Scroll to latest: a round ⌄⌄ button above the composer shows when you're more than 300px from the bottom; it gets a dot when a render brought new events while you were scrolled up (auto-scroll only follows when you were already near the bottom).
 * Selection: the page is `user-select:none` except message text, code, tool input and widgets, so long-pressing a card or button doesn't start a selection. Selecting conversation text shows a "Quote selection" button docked above the message box; it appends the text as `> ` lines to the draft, and user bubbles render `>` lines as a quote block. The rest of a user bubble is markdown, like a reply (`md(text, {widgets: false})`: a ```` ```widget ```` you type stays code), with its time and ticks floated at the end of the last paragraph. Copy is left to the system's menu. A page can't hide or extend that menu on phones (cancelling `contextmenu` on a touch long-press doesn't stop Chrome on Android showing it, tested), so a floating bar of ours only stacked a second menu next to it. Each Claude reply also has Copy (its markdown) and Quote (its rendered text, first 1000 chars). Quotes start with a `> Claude:` or `> You:` line; the bubble shows that as a label, and tapping the quote scrolls to the loaded message containing its first 60 characters (otherwise it says to load earlier messages).
 * Attachments: the paperclip inside the empty text box (files come before the message; once anything is typed it becomes a ✕ that clears the box) uploads each picked file at once (`POST /api/sessions/NAME/attachments`, raw `application/octet-stream` body, which still forces a CORS preflight; name in `X-Filename`; ≤ `MAX_UPLOAD` 100 MB, streamed to disk). Files go to `grovy.attachments_dir()` = `$TMPDIR/grovy-UID[-hash of a non-default state dir]/attachments/SESSION/DATE-TIME-RAND-NAME` (name sanitised, mode 600, `O_EXCL|O_NOFOLLOW`). The `grovy-UID` folder lives in shared `/tmp`, so `private_dir` refuses to write unless it is a real directory owned by us with mode 700 (no planted symlink or open dir). Each upload prunes files older than 7 days. The message names them as `Attached: /path` lines (bubbles render those as chips); `/` and `!` commands can't carry attachments. Sessions get `permissions.additionalDirectories: [attachments_dir()]` in their `--settings` (verified: Read there is allowed without asking, denied in `-p` without it), so sessions started before this need ⋯ → Update session or will ask permission. Uploaded-but-unsent files are kept per session in the browser with the draft. Pictures (png/jpg/gif/webp) show as thumbnails via `GET /api/attachments/SESSION/FILE` (logged-in only; the name must match what `save_attachment` writes; opened `O_NOFOLLOW`, regular files only, under the same `private_dir` check; `Content-Security-Policy: default-src 'none'`, nosniff). Other files, and files already pruned, show as chips.
@@ -554,6 +583,13 @@ terminal, via `SessionStart(source=clear)`), when a new `/goal` replaces it, and
 **not** show a goal set in the terminal, nor clear itself when the evaluator meets the goal (that would mean reading the
 `goal_status` attachment from the transcript). `/goal` with no argument is a status view and leaves the banner unchanged.
 
+Only `/goal <condition>` fires `UserPromptSubmit`; **`/goal clear` (and the other clear words) and bare `/goal` fire no
+hook at all** (unlike `/clear`/`/compact`, which confirm via `SessionStart`). Claude Code handles them synchronously, so
+nothing would ever confirm the injected prompt: left alone, delivery kept the session falsely "working" until the
+confirm-timeout reaper flipped it to "unknown" with an error, jamming the **Clear** button and any goal queued behind it.
+`Prompts._goal_no_turn` recognises these, so `_paste` treats the Enter it pressed as the receipt — marks the prompt
+submitted, returns the session to idle, and delivers whatever was queued behind it.
+
 **Side questions (`/btw`).** Claude Code's `/btw` answers a question about the session from its conversation without
 adding anything to the history — but it's interactive-only and its answer lives in an in-memory terminal overlay that
 reaches neither a hook nor the transcript (verified: `claude -p "/btw …"` prints "not available in this environment"),
@@ -577,16 +613,20 @@ every hook's `transcript_path`; popped from the public view like `s["tx"]`) so a
 `s["tx"]` is gone. `/btw` is still refused by the prompt queue itself (it's reserved and not in `PHONE_SAFE`); only the
 page's routing reaches the side channel.
 
-**Interrupt.** While a session is `working` with no pending dialog and the message box is empty, the send button
-becomes ■ (stop), which presses Esc (after a confirm); once you type, it becomes a blue steer arrow. Ctrl+Enter only
-ever sends, never stops. Esc
-emits no hook, so grovy records the interrupt itself and sets the state to `unknown`. The next send asks "type anyway?".
+**Interrupt / dismiss.** While a session is `working`, or in `needs_input` on a terminal-only dialog (no
+phone-answerable permission above), and the message box is empty, the send button becomes ■ (stop), which presses Esc
+(after a confirm — worded as *dismiss* for the dialog); once you type, it becomes a blue steer arrow (working) or a
+send arrow that queues (needs_input). Ctrl+Enter only ever sends, never stops. Pressing Esc for a terminal dialog
+grovy can't answer is the phone's recovery from one — otherwise the session would stay stuck until someone ran
+`grovy attach`. A pending permission or question is never escaped: it's answered in the UI (the ■ is withheld while one
+is up). Esc emits no hook, so grovy records the interrupt itself and sets the state to `unknown`. The next send asks
+"type anyway?".
 
 **The header buttons.** On the session list, **＋** holds the ways to start something, **⚡** opens the command
 palette and **⚙** grovy's own settings (the sidebar's header has the same three on a wide screen; ⋯ is only in a
 session). ＋ opens a short *New* menu — *New session* plus any extension that registers `grovy.menu(…, {where:"new"})`
 (the built-in *New issue* and *New project*); when only one exists it runs straight away, no menu. ⚙ opens *Settings*, one
-sheet gathering *Notifications* (when on), *Theme*, *Extensions*, *Keyboard shortcuts* (keyboard only) and *Login link*. A
+sheet gathering *Notifications* (when on), *Model*, *Theme*, *Extensions*, *Keyboard shortcuts* (keyboard only) and *Login link*. A
 right-click on the empty list gives everything at once, grouped (settings not nested), and the command palette still
 reaches each setting by name.
 
@@ -597,8 +637,12 @@ whose label changes (Send, Full screen) set theirs from the handler that sets th
 builds get the same with `grovy.tip(node, label, {combo})` (above), the one API for the label-and-key convention.
 
 **Keyboard shortcuts** (*Settings → Keyboard shortcuts*, keyboard only) lists grovy's own (`BUILTIN_SHORTCUTS`:
-*Search commands*, *Send message*, *Previous/Next session*, *Close…*) and, under *From extensions*, every `grovy.key`
-one by its optional `label` (else *Added by an extension*). `comboLabel` writes a stored combo the platform's way —
+*Search commands*, *Send message*, *Previous/Next session*, *New session*, *Close…*) and, under *From extensions*, every `grovy.key`
+one by its optional `label` (else *Added by an extension*), and every `grovy.menu(…, {key})` one by its item's label.
+A menu item's shortcut (`key`, or the built-in *New session*'s `Alt+S`) is drawn as a small `kbd` at the right of its
+row in the menus and the palette, with a keyboard only (`keyHint`); the ＋ items have one each: *New session* `Alt+S`,
+*New issue* `Alt+N`, *New project* `Alt+P`. A menu key runs its item only where the menu would offer it (`when()`
+true, a session open for `where:"session"`) and never over an open sheet (it would resolve a pending confirmation). `comboLabel` writes a stored combo the platform's way —
 `⌘⌥⇧` with no `+` on a Mac, `Ctrl+Alt+Shift` elsewhere, arrows as symbols.
 
 **Command palette.** *Search commands* (⚡ on the session list, ⋯ in a session, or `⌘K` on a Mac / `Ctrl+K` elsewhere) opens a searchable list of everything
@@ -628,7 +672,8 @@ and reloads.
   `grovy.picker`): a search box filters it and a Recent ⇄ A–Z toggle sorts it, Recent first. "Recent" is a rough
   "last worked on" time per folder — the newest Claude transcript started there, else the folder's own mtime
   (`projects.project_mtime`, carried on each entry of `/api/projects`). Optionally tick *Ask before running tools*
-  (`--permission-mode default`); resume remembers it.
+  (`--permission-mode default`); resume remembers it. The *Model* select defaults to ⚙ → Model's choice (see "Session
+  settings and context"); another pick is for this session only and is remembered too.
 * **Continue a conversation.** Picking a folder also lists Claude's saved conversations for it (from
   `~/.claude/projects/`), newest first, by AI title, size and age. Tapping one shows a preview (first message,
   Claude's last reply), then:
@@ -639,7 +684,7 @@ and reloads.
     Claude Code's own `~/.claude/sessions/<pid>.json` (undocumented; best effort, checked against `/proc` start
     times).
 * **Session page.** The ⋯ menu is grouped under headers: *Conversation* (*Search this conversation*, *Pages* when
-  Claude has published any, and extensions such as *Git*) and *Session* (*Pin session* / *Unpin session*, *Rename*,
+  Claude has published any, and extensions such as *Git* and *Document notes*) and *Session* (*Pin session* / *Unpin session*, *Rename*,
   *Update session*, *Stop session*
   — or *Resume session* and *Remove from list* once it has ended; ended sessions also get a *Remove* button in the
   list — and *Finish issue* for an issue). Items from `grovy.menu` fall under their `section`, or a trailing *More*
@@ -683,8 +728,25 @@ The built-in extension `extensions/git.js` uses it:
 * Inline `code` in a message whose text is a branch, remote branch, tag or commit hash (7–40 hex digits, not all
   digits) of that repository becomes a link, with a small icon for its type (commit, branch, tag): a commit opens it, a ref opens the graph on it. `code` whose
   text is a path (relative to the folder Claude works in) to a file in that repository becomes a link too (a document
-  icon): tapping it opens the file's current contents on disk (`GET /api/x/git/file`), with its size and line count and an "Ask Claude about it"
-  button; a binary file is named but not shown, and a file over 256 KB is cut short. A ref of the same name wins
+  icon): tapping it opens the file's current contents on disk (`GET /api/x/git/file`). The pane's title is the file
+  *name*; the full path sits in the meta line below it, beside the size and line count, and there is an "Ask Claude
+  about it" button; a binary file is named but not shown, and a file over 256 KB is cut short. It opens in a *reading
+  pane* rather than the centred dialog — a tall column on the right (`grovy.sheet({pane:true}, …)`, a sheet option in
+  `index.html`), with room for long files. On a wide screen that pane is a *side panel*, not a modal: the conversation
+  reflows into the space to its left (`body.paneopen` padding) and stays lit and usable — you can scroll, select and
+  quote it while the file is open — and the pane's backdrop lets clicks through, so only ✕ or Esc close it. On a phone
+  it is a near-full-height modal sheet, closed like any other sheet by tapping the strip of backdrop that stays above
+  it (there is no ✕ or Esc there, so the pane must never fill the whole height). The file's text is selectable (the
+  line-number gutter is not, so a copy skips it); selecting it offers Quote and Copy (the floating bar with a mouse), and a quote is attributed to the file's
+  path. The text is syntax-highlighted by Prism (vendored as `extensions/prism.js`, a plain library — not a
+  `grovy.extension` — inlined like grovy's own scripts and loaded before any file opens; see `CLAUDE.md` for how it
+  is vendored). `git.js` maps the file extension to a Prism language, calls `Prism.tokenize`, and builds the spans
+  itself with `h()` (never `innerHTML`, so the untrusted file text stays text); Prism's token classes are mapped to
+  the theme's colours in CSS. An unrecognised type, or Prism missing, shows as plain text, and it never throws.
+  Because Prism is roughly O(line²) and quadratic in some token counts, highlighting is capped: a file over 192 KB,
+  or with a line over 5000 characters (a minified bundle or data blob), is shown as plain text — still selectable,
+  with line numbers (editors cap the same way). A deliberately pathological file within those caps can still be slow
+  to tokenise on the main thread; the pane only shows the user's own repository, so that is accepted. A ref of the same name wins
   (a branch `b.txt` stays a branch link). Names are looked up in
   batches (`POST /api/x/git/resolve`) after a message is drawn, and remembered per session; a miss is retried after a
   minute, and a session's answers are forgotten when its turn ends, since Claude may have made or moved a branch or
@@ -746,6 +808,149 @@ deadline. Hashes in other forms (`abc1234^`, a URL) are not linked. A short hash
 is taken as that ref. Without the plugin (`GROVY_PLUGINS=0`, or a daemon started before it existed) there are no
 links, and ⋯ → Git says so (asked again after a minute: plugins load just after the server starts).
 
+**Document notes.** Comments on — and, for LaTeX, edits to — a Markdown or LaTeX file a session works in, for reading
+and reviewing a document together with Claude. Markdown (`.md`, `.markdown`) is read-only: the user writes it
+themselves and grovy never changes it. LaTeX (`.tex`, `.latex`) is editable in the pane (an Overleaf project is a
+folder of `.tex` notes; see "Overleaf"). The built-in plugin `plugins/doc.py` serves the data and the built-in
+extension `extensions/doc.js` is the UI (⋯ → Document notes). Best on a wide screen: the notes sit in a column beside
+the document (`#sheet .panel:has(.doc-view)` widens past about 860px into two columns).
+
+* ⋯ → Document notes lists the Markdown and LaTeX files under the session's folder with each one's note count (`GET
+  /api/x/doc/list`: a bounded walk that skips hidden and heavy directories — `.git`, `node_modules`, … — capped at 500
+  files; only files that have a sidecar are parsed, to count them). Pick one and it opens — Markdown rendered, LaTeX as
+  its raw source — with its notes beside it (`GET /api/x/doc/read`). Select a passage and *Add note* to comment on it;
+  each note can be replied to, or cleared (`POST comment|reply|remove`). *Re-read* reloads the file and notes from disk.
+* **The .tex pane is a code editor.** LaTeX source is shown with a line-number gutter and syntax highlighting, the same
+  way `git.js`'s file pane shows code, for reading and editing: the vendored Prism (`extensions/prism.js`, whose bundle
+  now includes the `latex` grammar) tokenises it and `doc.js` builds the spans with `h()` (never `innerHTML`), so the
+  untrusted source stays text; Prism's token classes map to the theme's colours in CSS. It caps size and line length and
+  falls back to plain text past them, like the file pane, plus one latex-specific cap: Prism's grammar scans each
+  `\begin{env}` of a verbatim/display-maths environment to its `\end{env}`, so a file with many *unclosed* such
+  environments (broken mid-edit, or a hostile co-author's `.tex` pulled from Overleaf) is O(n²) — an O(n) prescan bails
+  to plain when these `\begin` far outnumber `\end` (a balanced paper highlights at any size under the cap). `git.js`
+  carries the same guard now that it highlights `.tex`. The gutter is `aria-hidden` and sits beside `.doc-body` (not
+  inside it), so note anchoring, which
+  scans `.doc-body`'s text nodes, never sees the numbers and still wraps marks across the highlight spans. The editor
+  layers a transparent `textarea` (the caret and the only scroller; `wrap=off`) over a read-only highlighted copy and a
+  gutter that follow its scroll; all three share font, line-height, padding and `white-space:pre`, so characters and
+  numbers line up. Long lines scroll sideways rather than wrap. Tokenising the whole document is too slow to run on
+  every keystroke, so typing only mirrors the text *plain* (instant, since the textarea's text is transparent) and the
+  colouring is debounced to when typing settles.
+* **Editing (LaTeX only).** A `.tex`/`.latex` file has an *Edit* button: it opens in the editor, and *Save* writes it
+  to disk (`POST /api/x/doc/write` — the one route that changes the document; Markdown has no *Edit*). The read returns
+  a short content hash (`sha`); *Save* sends it back as `base_sha`, and the write is refused (409) when the file changed
+  underneath meanwhile (Claude edited it, or an Overleaf pull landed), rather than silently clobbering it. Instead of a
+  blind confirm, the page then re-reads the file and shows a **line diff of what overwriting would destroy** — the
+  on-disk lines in red (lost), the user's lines in green — and offers three ways out: *Overwrite the file* (a save with
+  no `base_sha`), *Use the file* (drop the draft, load the on-disk version into the editor so it becomes the new base —
+  since this discards unsaved edits, it confirms first unless the draft already equals the file), or *Back to editing*
+  (keep the draft and restore the caret/scroll from before the diff; *Save* will show the diff again). The diff is
+  bounded against an untrusted on-disk file: it normalises line endings (the textarea is LF, the file may be CRLF),
+  trims common head and tail lines cheaply, and past 3000 differing lines on either side it just summarises the counts;
+  within that it runs a real LCS (one flat typed array, so cost is the cell count, not one allocation per row) when the
+  product fits under 600², else shows the region as a whole-block replacement. A re-read that resolves after the user
+  has cancelled or left is dropped (a stale 409 can't resurrect a closed editor). A document too large to send whole
+  (truncated on read) is not editable, so the unseen tail can't be lost. Writing never *creates* a file; it must exist.
+* **Concurrent-change banner (while editing).** The live read-refresh is suppressed during an edit (it would clobber the
+  draft), so without this a concurrent write would only surface at *Save*. Instead, on each session `update` event (the
+  same debounced signal the read view uses — no new polling) the editor re-reads *only to compare hashes*; when the file
+  changed on disk it raises a non-destructive amber banner above the editor ("changed on disk… Saving will show the
+  differences first") with a *Review changes* link that opens the same diff. It never touches the textarea, so the draft
+  and caret are untouched; the banner clears when the hashes match again. Like the live refresh, it rides session
+  events, so a change made with *no* session activity (an out-of-band edit, or a pull from another machine) raises no
+  proactive banner — but *Save*'s `base_sha` check still catches it and shows the diff before anything is clobbered.
+* **Notes are ephemeral.** There is no "resolved" state: *Resolve* on a note deletes it (addressed, or not wanted) —
+  the UI's one clear-it action is a `remove`. So nothing accumulates, and the sidecar is kept out of `git status`: the
+  first time grovy writes one in a repo, it adds `*.notes.json` to the repo's local, never-committed `.git/info/exclude`
+  (found via `git rev-parse --git-path info/exclude`, so it is right for a worktree too). `--git-path` computes that
+  path lexically from the repo's (untrusted) git metadata, so the exclude file is opened with `O_NOFOLLOW` and no
+  directory is created: a hostile repo that points `.git/info/exclude` at a symlink (say `~/.bashrc`) just makes grovy
+  skip, never follow it out of the tree. Best-effort, and done off the write lock (it shells out to git) — a failure
+  just means the file shows in `git status`.
+* The notes live in a **sidecar JSON file beside the document**: `plan.md` → `plan.notes.json` (a `.md`/`.markdown`
+  extension is replaced, so it is `plan.notes.json`, not `plan.md.notes.json`). Plain text, editable in any editor.
+  Shape: `{"doc": "plan.md", "comments": [{"id": "<6–32 hex>", "author": "you"|"claude", "quote": "...", "prefix":
+  "...", "body": "<Markdown>", "created": <unix seconds>, "replies": [{"author", "body", "created"}]}]}`. A malformed or
+  hand-broken sidecar is tolerated on read (the page shows `notes_error` and no notes, rather than failing), and a write
+  refuses to clobber one it couldn't parse.
+* **Claude's side.** The session's Claude reads the sidecar with its ordinary file tools (plain JSON) to see the user's
+  notes, and *adds* its own with the plugin command `grovy x doc note FILE --body TEXT [--quote TEXT] [--prefix TEXT]`
+  (one per plugin, via `grovy.command`), so it never hand-edits JSON and can't corrupt the file. The command resolves
+  `FILE` against the folder Claude ran it in, with the same path safety as the routes, and writes the note as author
+  `claude`. Claude is told this at SessionStart (`WIDGET_GUIDE` in `grovylib/claude.py`): when reviewing, don't edit the
+  file; add notes with the command; quote the passage *as it reads* (a `.tex` verbatim, Markdown without its
+  punctuation) so it anchors.
+* **Anchoring is by the quoted passage, not a line number**, so a note survives edits to the Markdown. The extension
+  finds the note's `quote` in the *rendered* document and wraps it in `<mark>`; matching collapses runs of whitespace
+  (the source wraps lines, the render reflows them), and a passage that appears more than once is disambiguated by the
+  short run of text stored before it (`prefix`; the comparison drops the one space collapse inserts between the prefix
+  and the passage). A passage that no longer appears is shown "unanchored" in the list rather than moved to the wrong
+  place. The wrap spans several text nodes when a passage crosses inline markup.
+* **Live, one way.** Claude writing a note is a tool call, which already pushes an event down the page's event stream;
+  the open doc view listens on `grovy.on("update")` and, debounced, re-reads and shows the new notes — so Claude's
+  notes appear live without any background polling. It never interrupts: the re-render is skipped while the user is
+  composing a note or has text selected, and happens only when the notes or text actually changed. The other
+  direction is manual: a note the user adds is just written to the file; nothing is injected into Claude's context, and
+  the user prompts it to look when ready. *Re-read* is the manual fallback.
+
+Which folder, and safety: as for Git, the folder is the one Claude last reported working in (`cwd`) — or, for the
+command, the folder Claude ran it in — never a path from
+the request; before the first hook event it is unknown and the page says so. A document path must be a relative,
+`..`-free name ending in a document extension (`.md`/`.markdown`/`.tex`/`.latex`); it is joined to that folder and read
+only if no component is a symlink (`realpath` leaves it unchanged, `O_NOFOLLOW` on the open, a regular-file check on
+the fd), the same gate Git's file view uses — so a link can't redirect the read outside the tree. What grovy
+**writes** is the sidecar, and — only on an explicit *Save* of a `.tex` — the document itself; both always sit beside
+the document inside that folder, and are written atomically (a temp file in the same directory, then `rename`, which
+replaces any symlink left at the name with the real file). As with Git's file view, the check guards the
+final component and any symlink present when it runs; a *directory* component swapped for a symlink in the race
+between the check and the open/rename is not caught — but the only racer with write access is the session's own
+Claude, which already has the user's rights and could write outside the tree directly, so the gate buys nothing more
+there. Writes serialize under a lock, so two taps from the page don't lose each other's change. Caps: 512 KB of document sent to the page, 4 MB sidecar, 2000 notes, 200
+replies, 16 KB per note or reply, 4 KB per quoted passage.
+
+Limitations: a note's anchor is resolved in the browser against the rendered text, so a quote that only appears as
+Markdown punctuation (e.g. a bare URL inside a link) may show "unanchored". grovy and the session's Claude both write
+the sidecar; they don't lock against *each other* (only grovy's own writes serialize), so a note the user adds on the
+page in the same instant Claude is rewriting the file by hand could be lost — the window is one request wide, and *Re-read*
+shows the on-disk truth. Editing a `.tex` is guarded by the `base_sha` check (a concurrent edit by Claude or a pull
+makes *Save* refuse rather than clobber, and the user sees a diff of what the overwrite would destroy before choosing);
+if the user then chooses *Overwrite the file*, that intervening change is lost — by their informed choice. The guard also has a one-request-wide hole of its own: the doc-notes write lock and the Overleaf
+plugin's lock are separate, so an Overleaf *Pull* that lands in the instant between the `base_sha` check and the
+`rename` is not serialized against the save and could be clobbered — the same narrow window as the Claude-edits-mid-save
+case above, and *Re-read* / another *Pull* shows the truth. Without the plugin (`GROVY_PLUGINS=0`, or a daemon started
+before it existed) ⋯ → Document notes says so.
+
+**Overleaf.** Pull and push the git repository a session works in, for syncing an Overleaf project (⋯ → Overleaf).
+Overleaf projects can be shared as a git remote (`https://git.overleaf.com/<project>`), so a project cloned into the
+session's folder is just a git repository; this gives the phone a *Pull* / *Push* over it, and its `.tex` files are
+edited and reviewed in the document pane above. The built-in plugin `plugins/overleaf.py` serves the data and runs
+git; `extensions/overleaf.js` is the UI.
+
+* **grovy never sees the Overleaf token.** The user clones the project once themselves (or sets a git credential
+  helper / keychain), and the plugin runs `git pull` / `git push` over that existing authentication — nothing about the
+  credential is stored or passed by grovy. The sync isn't Overleaf-specific (it works on any remote); the status names
+  the remote's host and whether it is Overleaf (`git.overleaf.com`), and never hands the page the raw remote URL (a
+  token someone embedded in it is dropped — only host + project path are shown).
+* ⋯ → Overleaf shows the branch, upstream, ahead/behind (from local refs, as of the last pull — no fetch), the
+  uncommitted files, and the remote (`GET /api/x/overleaf/status`). *Pull* is `git pull --ff-only` (`POST pull`): a
+  fetch then a fast-forward, so a divergent history or local changes that would be overwritten make git refuse with its
+  own message rather than start a merge the phone can't finish — nothing is left half-done. *Push* (`POST push`) stages
+  everything (`git add -A`), commits (a default message, or one from the page) when there is something to commit, then
+  `git push`; the page confirms it first because it commits the whole working tree.
+* The sheet also lists the folder's `.tex` files (with note counts, from the doc plugin's `list`); tapping one opens it
+  in the document pane to edit/comment/review. The two extensions stay decoupled: `overleaf.js` dispatches a window
+  `grovy:open-doc` `CustomEvent` that `doc.js` listens for (there is no cross-extension call), and it only makes the
+  list tappable when the doc extension is actually on (`grovy.extensions`); otherwise it points to ⋯ → Document notes.
+* **Why this plugin talks to the network and the read-only Git plugin (`plugins/git.py`) doesn't.** Git display runs
+  against any repo the user browses to, so it strips everything a hostile `.git/config` could run and never fetches.
+  Overleaf runs only in the session's own folder — a directory the user trusted when they started the session, the same
+  trust Claude's shell already has there — so it runs the user's real git config (that's how it authenticates). It
+  still runs git in a process group with a deadline that kills the whole group (a hung fetch, a waiting askpass), caps
+  output, sets `GIT_TERMINAL_PROMPT=0` so a missing credential fails fast instead of blocking the daemon, and disables
+  repo hooks (`core.hooksPath=/dev/null`). Pull/push serialize under a lock; a bounded semaphore caps concurrent git.
+* Folder and session gating mirror Git and Document notes: the folder is the session's `cwd`, never a path from the
+  request; an unknown folder or a non-repository is reported as such, and without the plugin ⋯ → Overleaf says so.
+
 **Issues.** One small change, in a session and a git worktree of its own, merged back in one tap (`grovylib/issues.py`,
 the `Issues` part of `Store`; the page side is the built-in extension `extensions/issues.js`).
 * On the home screen an issue's session shows indented (a left-border guide), right below its root project's own
@@ -757,7 +962,8 @@ the `Issues` part of `Store`; the page side is the built-in extension `extension
   raises the whole block (pin a nested issue and its project comes up with it). Pins are a per-device view preference,
   kept by name in `localStorage` (`grovy-pins:sessions`); a name no longer in the list is ignored, *Remove from list*
   drops it, and *Rename* carries it to the new name. Nothing server-side changes, so pins differ between devices.
-* ＋ → New issue (home screen) lists the trusted projects that are git repositories (a main checkout, not a linked
+* ＋ → New issue (home screen), or the `Alt+N` shortcut (`grovy.menu`'s `key`, so it's listed under *Settings → Keyboard
+  shortcuts → From extensions*), lists the trusted projects that are git repositories (a main checkout, not a linked
   worktree), each with its default branch: origin's HEAD if it has one locally, else `main`, else `master`. Always that
   branch, whatever is checked out: an issue is a fix for the main line. The list is the same `grovy.picker` as New
   session's folders (search box plus a Recent ⇄ A–Z sort, Recent being each project's `project_mtime`), so a long
@@ -772,6 +978,21 @@ the `Issues` part of `Store`; the page side is the built-in extension `extension
   then queued as the first message, typed once Claude is idle, like any other (a text starting with `/` or `!` is
   refused before anything is made: Claude Code would take it as a command). If the session can't start, the
   worktree and branch are removed again.
+* The New issue form is two steps on a phone, so neither screen overflows (the project picker and the text box on one
+  sheet, with the on-screen keyboard eating half the viewport, pushed Start far below the fold): first pick the
+  project (a **Next** button), then describe the issue (the text box, the Ask toggle and **Start**). On the issue step
+  the chosen project rides along as a back pill (`‹ <name>`) inlined with the title to save a row; it names the pick
+  and taps back to change it; the `grovy.picker` keeps its own selection, so stepping back shows it still highlighted.
+  A wide screen (a PC, `min-width: 1000px` — the sidebar breakpoint) has room for both, so there it's a single sheet:
+  the picker (its list scrolls at 38vh), the text box, the Ask toggle and Start together, with no Next and no back
+  pill. With only one project there's nothing to pick either way, so the issue step opens straight away on both.
+  Driven by `TestIssuesExtension` in node on a fake DOM.
+* The New issue text box is the message box's own component (`grovy.promptBox`, see "Markdown as you type"): the same
+  formatting, the ✕ clear, the 📎 attachments, and Ctrl/Cmd+Enter to start the issue (as it sends a message). Files
+  are attached before the session exists, so they can't key by it: `POST /api/issues/attachments`
+  (`Store.save_issue_attachment`) stages each in a bucket of its own in the shared attachments folder and returns its
+  absolute path; the first message names them as `Attached: <path>` lines (`box.outgoingText()`), which the new
+  session's Claude reads like any attachment. Hub only (no peer proxy), pruned by the same attachment TTL.
 * ⋯ → Finish issue (shown only in an issue's session, `grovy.menu(..., {when})`) shows the commits and merges them:
   **a fast-forward done by grovy**, never by Claude, so nothing lands on the base branch without your tap. The page
   sends the commit the sheet showed (`tip`), and only that is merged: if Claude committed again since, it's refused
@@ -829,6 +1050,14 @@ the `Issues` part of `Store`; the page side is the built-in extension `extension
   * *Limits.* Local sessions only (a peer's sessions are grouped by their own `repo`, but peers' worktrees can't be
     listed, created or removed). Removing a worktree is by name from a list; creating and removing aren't in the
     session ⋯ menu. A worktree whose folder was deleted by hand (`git worktree prune` pending) is left out of the lists.
+* A **Review + Finish issue** bar sits just above the message box (the `composer` slot) in an issue's session, but only
+  while Claude is idle and accepting input *and* its last answer reads as wrapped up — a deliberately rough grep of
+  `s.activity` (the first ~200 chars of the last `Stop` message that `Store._set` keeps) for `done`/`finish`/`merg`/
+  `complete`/`ready` (`DONE_RE` in `issues.js`). It's a shortcut only, so a false positive or a miss costs nothing.
+  **Finish issue** opens the very same finish sheet the ⋯ menu does; **Review** drafts an adversarial-review prompt
+  (naming the base branch, asking for a subagent review of the diff) into the message box for you to send — it never
+  sends on its own. On a route change, or any update that no longer meets the test, the bar hides. Covered by
+  `TestIssuesExtension`.
 * **Report** (the built-in extension `extensions/report.js`, for bootstrapping grovy on itself) files an issue in
   grovy's *own* repo straight from a picture of the screen. `Alt+R`, or a two-finger press-and-hold anywhere (~0.55s; a
   finger moving over 12px, lifting, or the browser cancelling the touch drops it: fingers always jitter a little), opens a
@@ -845,7 +1074,9 @@ the `Issues` part of `Store`; the page side is the built-in extension `extension
   scroll position, focus, layout and browser, viewport, theme) and grovy's repo and commit become the agent's first
   message, with the path of a **screenshot**: when the overlay opens (before the keyboard squeezes the page) the live
   DOM is cloned with what a clone loses written back in (form values, canvases and same-origin images as data URLs,
-  inner scroll offsets as transforms, fixed and stuck elements pinned where they are on screen), and on filing it is
+  inner scroll offsets as transforms, fixed and stuck elements pinned where they are on screen, and CSS animations and
+  transitions frozen to their settled end state — else the `<foreignObject>` restarts every entrance animation at its
+  0% keyframe and a just-opened sheet is captured invisible, at `opacity:0`, over an undimmed page), and on filing it is
   drawn as an SVG `<foreignObject>` into a canvas, the paint on top, and sent as a PNG to `POST /api/report/screenshot`
   (`Attachments.save_report_shot`: PNG only, into the attachments folder's `.report`, which every session may read and
   no session can be named). No library; external fonts and CSS `url()` images other than `data:` ones don't show, and
@@ -853,7 +1084,16 @@ the `Issues` part of `Store`; the page side is the built-in extension `extension
   `POST /api/report` → `Issues.report_grovy_issue`, which resolves grovy's own main checkout (`issues.grovy_repo`,
   from `core.HERE`, de-worktree'd via `--git-common-dir`) and files it with the ordinary `create_issue` path. On a
   graft it is refused with a clear message (filing on the trunk's grovy from a graft isn't wired up yet, so it never
-  quietly files on the graft's own copy — the one that isn't merged or deployed).
+  quietly files on the graft's own copy — the one that isn't merged or deployed). In the conversation the phone renders
+  that first message as a message, not a wall of text: `reportParts`/`reportNode` (`index.html`) split it on the
+  `--- Filed from the grovy phone UI…` header, show the user's note and the screenshot inline (the `.report` folder is
+  served as a thumbnail like any attachment — `read_attachment` allows that one fixed, non-session name), and tuck the
+  captured context behind a *"Context sent to the agent"* toggle (still sent to Claude verbatim, just collapsed).
+  `reportParts` also reads the captured `Viewport: W×H` line and `attNode(shot, shape)` stamps it on the `<img>` as
+  `width`/`height` (CSS keeps them `auto` so they only fix the aspect ratio), so the screenshot's box is reserved
+  before the pixels load: the bubble doesn't grow when the image arrives — a reflow that would slide a Report paint
+  stroke (anchored in page coordinates) off what it pointed at. Note the daemon only serves `.report` once restarted
+  after this landed (it's a `grovylib` change), so on a daemon older than the commit the thumbnail 404s to a chip.
 
 **New projects.** ＋ → New project (home screen) makes a project and starts a session in it (`grovylib/newproject.py`,
 the `NewProjects` part of `Store`; the page side is `extensions/projects.js`).
@@ -1144,7 +1384,8 @@ runs the forced command instead, `-L` is refused, and the tunnel comes up over a
 
 
 One grovy (the **hub**) can show and command the sessions of grovy daemons on other machines (**peers**, e.g. a PC
-with no public address) next to its own. All of it is `grovylib/peers.py`. Its state (each link, the peer's last
+with no public address) next to its own. The hub side is `grovylib/peers.py`; the peer-side CLI and the SSH reverse
+tunnel (`grovy peer add/rm/ls/token/tunnel`) are `grovylib/tunnel.py`. Its state (each link, the peer's last
 session and page lists) is not `Store` state: it lives in `Peers`/`Peer` under their own locks, and they call
 `store.publish` / `store._notify` only without holding them, never under `Store.lock`.
 

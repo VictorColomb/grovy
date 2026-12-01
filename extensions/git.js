@@ -1,7 +1,8 @@
 // Git: ⋯ → Git shows the session's repository as a graph (branches, recent commits; tap one for its files and diff),
 // and branch names, tags and commit hashes Claude writes as `code` become links to them.
 //
-// A built-in extension that uses only window.grovy (see context-bar.js). Its data comes from the built-in git plugin
+// A built-in extension that uses only window.grovy (see context-bar.js) plus window.Prism (the vendored Prism in
+// extensions/prism.js) to highlight the file reading pane. Its data comes from the built-in git plugin
 // (plugins/git.py in the grovy folder), which answers only about the folder the session runs in. Without that plugin
 // (GROVY_PLUGINS=0, or a daemon started before it existed), the links never appear and ⋯ → Git says why.
 // To turn it off: grovy.disable("git") in custom.js.
@@ -11,9 +12,9 @@ grovy.extension("git", grovy => {
   grovy.css(`
 code.gitref { cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; color:var(--acc);
   overflow-wrap:anywhere; }
-code.gitref .gstart { white-space:nowrap; }   /* the icon is moved with top, not vertical-align: it can't shift the text */
-code.gitref svg.gi { width:.95em; height:.95em; position:relative; top:.12em; margin-right:.25em; fill:none; stroke:currentColor;
-  stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+code.gitref .gstart { white-space:nowrap; }   /* the icon + first chars stay glued, so the icon never wraps onto a line alone */
+code.gitref svg.gi { width:.95em; height:.95em; vertical-align:middle; margin-right:.25em; fill:none; stroke:currentColor;
+  stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }   /* middle, not baseline/top: a baseline-aligned icon pulls the .gstart chars off the name's baseline */
 .gg-head { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:2px 0 10px; font-size:13px; color:var(--mut); }
 .gg-head b { color:var(--fg); font-family:ui-monospace,monospace; font-weight:600; }
 .gg-head select { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:8px;
@@ -46,9 +47,28 @@ button.gref { cursor:pointer; background:none; }
   white-space:pre; margin:6px 0 0; }
 .gc-diff .a { color:var(--ok); } .gc-diff .d { color:var(--bad); } .gc-diff .h { color:var(--busy); }
 .gc-diff .f { color:var(--fg); font-weight:700; }
-.gc-fmeta { font-size:13px; color:var(--mut); margin:4px 0 10px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
-.gc-file { font:12px/1.45 ui-monospace,monospace; background:var(--code); border-radius:8px; padding:8px; overflow-x:auto;
-  white-space:pre; margin:6px 0 0; tab-size:4; }
+.gc-fmeta { font-size:13px; color:var(--mut); margin:4px 0 10px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
+.gc-fmeta .gc-fpath { font-family:ui-monospace,monospace; overflow-wrap:anywhere; min-width:0; }
+/* file text with a line-number gutter: a flex row that scrolls sideways as one; the gutter sticks to the left
+   (position:sticky) so the numbers stay put while the code scrolls under them. Both panes share the font and
+   line-height, so the numbers line up with the lines. */
+.gc-code { display:flex; background:var(--code); border-radius:8px; margin:6px 0 0; overflow-x:auto; tab-size:4; }
+.gc-gutter { position:sticky; left:0; z-index:1; flex:none; margin:0; padding:10px 8px 10px 12px;
+  font:11.5px/1.5 ui-monospace,monospace; color:var(--mut); opacity:.7; text-align:right; white-space:pre;
+  user-select:none; -webkit-user-select:none; background:var(--code); border-right:1px solid var(--line); }
+.gc-file { flex:none; margin:0; padding:10px 12px; font:11.5px/1.5 ui-monospace,monospace; white-space:pre; }
+/* Prism's token classes, mapped to grovy's theme colours (so highlighting follows light/dark and themes). */
+.gc-file .token { color:var(--fg); }
+.gc-file :is(.comment,.prolog,.doctype,.cdata) { color:var(--mut); font-style:italic; }
+.gc-file :is(.punctuation,.operator,.entity,.url,.variable) { color:var(--mut); }
+.gc-file :is(.string,.char,.attr-value,.regex,.inserted) { color:var(--ok); }
+.gc-file :is(.number,.boolean,.constant,.symbol) { color:var(--busy); }
+.gc-file :is(.keyword,.atrule,.rule,.important,.selector) { color:var(--acc); }
+.gc-file :is(.tag,.attr-name,.builtin,.class-name,.function,.property) { color:var(--warn); }
+.gc-file .deleted { color:var(--bad); } .gc-file .namespace { opacity:.7; }
+.gc-file .bold { font-weight:600; } .gc-file .italic { font-style:italic; }
+/* in a reading pane on a wide screen the file runs edge to edge (the body's 20px padding is cancelled) */
+@media (min-width: 1000px) { #sheet.pane .gc-code { border-radius:0; margin:6px -20px 0; } }
 .gg-note { color:var(--mut); font-size:13px; margin:10px 0; }`);
 
   // ---- data
@@ -343,27 +363,103 @@ button.gref { cursor:pointer; background:none; }
         "Ask Claude about it"));
   }
 
+  // ---- syntax highlighting, by Prism (vendored as extensions/prism.js, a plain library loaded before any file is
+  // opened). We call Prism.tokenize and build the spans ourselves with h() — never innerHTML — so the file's
+  // (untrusted) text only ever becomes text nodes. Unknown types, or Prism somehow missing, fall through to plain
+  // text, and it never throws: worst case the file shows unhighlighted. Token classes are Prism's own; the CSS above
+  // maps the common ones to grovy's theme colours.
+  const EXT = {   // file extension -> Prism language id (the ones bundled in prism.js)
+    js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript",
+    json: "json", java: "java", c: "c", h: "c", cc: "cpp", cpp: "cpp", hpp: "cpp", cxx: "cpp", hxx: "cpp", cs: "csharp",
+    go: "go", rs: "rust", py: "python", pyw: "python", rb: "ruby", sh: "bash", bash: "bash", zsh: "bash", sql: "sql",
+    yaml: "yaml", yml: "yaml", toml: "toml", ini: "ini", cfg: "ini", conf: "ini", properties: "ini",
+    tex: "latex", latex: "latex", sty: "latex", cls: "latex",   // not .bib: BibTeX isn't LaTeX (no % comments)
+    css: "css", scss: "css", sass: "css", less: "css", md: "markdown", markdown: "markdown", mdx: "markdown",
+    mkd: "markdown", html: "markup", htm: "markup", xml: "markup", svg: "markup", vue: "markup", xhtml: "markup",
+    plist: "markup",
+    // families Prism doesn't bundle a full grammar for: clike (in core) still colours comments/strings/keywords
+    swift: "clike", kt: "clike", kts: "clike", scala: "clike", php: "clike", dart: "clike", m: "clike", pl: "clike",
+  };
+  const BY_NAME = {dockerfile: "bash", makefile: "bash", ".bashrc": "bash", ".zshrc": "bash", ".gitignore": "ini",
+    ".env": "ini"};
+  function langFor(path) {   // the Prism grammar for this file, or null (plain text)
+    const P = window.Prism;
+    if (!P) return null;
+    const base = path.split("/").pop().toLowerCase();
+    let id = BY_NAME[base];
+    if (!id) { const dot = base.lastIndexOf("."); id = dot > 0 ? EXT[base.slice(dot + 1)] : null; }
+    return id ? P.languages[id] || null : null;
+  }
+  // Prism.tokenize returns a tree of strings and {type, content, alias} tokens; turn it into spans with h().
+  function toNodes(x) {
+    if (typeof x === "string") return [x];
+    if (Array.isArray(x)) return x.flatMap(toNodes);
+    const alias = x.alias ? (Array.isArray(x.alias) ? x.alias.join(" ") : x.alias) : "";
+    return [h("span", {class: "token " + x.type + (alias ? " " + alias : "")}, ...toNodes(x.content))];
+  }
+  // Prism is ~O(line-length²) per line and quadratic in some token counts, so a huge file or a very long line (a
+  // minified bundle, a data-URI/base64 blob) can be slow to tokenise on the main thread. Cap both and fall back to
+  // plain text past them — the file is still shown, selectable, with line numbers, just uncoloured. (A deliberately
+  // pathological file within the caps can still be slow; the pane only shows the user's own repo, so that is
+  // accepted — see docs/DESIGN.md.) Editors cap highlighting the same way.
+  const MAX_HL = 192 * 1024, MAX_LINE = 5000;
+  function longestLine(t) {
+    let max = 0, last = -1;
+    for (let i = 0; i < t.length; i++) if (t[i] === "\n") { if (i - last - 1 > max) max = i - last - 1; last = i; }
+    return Math.max(max, t.length - last - 1);
+  }
+  // The latex grammar scans each `\begin{env}` of a verbatim/display-maths environment to its `\end{env}` with a
+  // lazy `[\s\S]*?`; many *unclosed* ones each re-scan to end-of-file — O(n²) that the size caps don't bound (short
+  // lines). A well-formed file is balanced, so bail to plain only when such `\begin` far outnumber `\end`. (doc.js
+  // carries the same guard for the editable .tex pane.)
+  const TEX_ENV = /\\(begin|end)\s*\{\s*(?:verbatim|lstlisting|align|eqnarray|equation|gather|math|multline)\*?\s*\}/g;
+  function texRunaway(text) {
+    let open = 0, m, n = 0;
+    TEX_ENV.lastIndex = 0;
+    while ((m = TEX_ENV.exec(text))) { open += m[1] === "begin" ? 1 : -1; if (++n > 200000) break; }
+    return open > 32;
+  }
+  function highlight(text, grammar) {
+    if (!grammar || !window.Prism) return [text];                          // unknown language or Prism missing
+    if (text.length > MAX_HL || longestLine(text) > MAX_LINE) return [text];   // too big / too long a line: plain
+    if (grammar === window.Prism.languages.latex && texRunaway(text)) return [text];   // many unclosed envs: O(n²)
+    try { return toNodes(window.Prism.tokenize(text, grammar)); }
+    catch (e) { return [text]; }                                          // never throw: worst case unhighlighted
+  }
+  // The highlighted text beside a line-number gutter. A trailing newline is dropped so the visible line count
+  // matches `n` (and the gutter) instead of showing an extra blank line.
+  function fileBody(text, n, grammar) {
+    const shown = text.endsWith("\n") ? text.slice(0, -1) : text;
+    const gutter = Array.from({length: n}, (_, i) => i + 1).join("\n");
+    return h("div", {class: "gc-code"},
+      h("pre", {class: "gc-gutter", "aria-hidden": "true"}, gutter),
+      h("pre", {class: "gc-file"}, ...highlight(shown, grammar)));
+  }
+
   // ---- one file (its current contents on disk, in the folder Claude works in)
   const bytes = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB"
     : (n / 1048576).toFixed(1) + " MB";
   async function showFile(session, path) {
     if (!session) return;
-    const title = () => h("h2", {style: "overflow-wrap:anywhere"}, path);
+    // the title is the file name; the full path sits in the meta line, below, beside the size. data-quote tells the
+    // page what a selection in this pane is quoting (the full path), so a quote is attributed to the file.
+    const name = path.split("/").pop() || path;
+    const title = () => h("h2", {style: "overflow-wrap:anywhere", "data-quote": path}, name);
     const loading = h("p", {class: "gg-note"}, "Loading…");
-    grovy.sheet(title(), loading);
+    grovy.sheet({pane: true}, title(), loading);   // a full-height reading pane: room for a file's text
     let d;
     try { d = await call(`file?session=${enc(session)}&path=${enc(path)}`); }
-    catch (e) { return loading.isConnected && grovy.sheet(title(), h("p", {class: "gg-note"}, e.message)); }
+    catch (e) { return loading.isConnected && grovy.sheet({pane: true}, title(), h("p", {class: "gg-note"}, e.message)); }
     if (grovy.session !== session || !loading.isConnected) return;
-    if (!d.repo) return grovy.sheet(title(), h("p", {class: "gg-note"}, noRepo(d)));
+    if (!d.repo) return grovy.sheet({pane: true}, title(), h("p", {class: "gg-note"}, noRepo(d)));
     const n = d.binary || !d.text ? 0 : d.text.split("\n").length - (d.text.endsWith("\n") ? 1 : 0);
-    const meta = h("div", {class: "gc-fmeta"}, h("span", {}, bytes(d.size)),
+    const meta = h("div", {class: "gc-fmeta"}, h("span", {class: "gc-fpath"}, path), h("span", {}, bytes(d.size)),
       d.binary ? h("span", {}, "binary") : h("span", {}, n === 1 ? "1 line" : n + " lines"),
       d.truncated ? h("span", {}, "shown up to here (too long)") : null);
     const body = d.binary ? h("p", {class: "gg-note"}, "A binary file — not shown.")
       : d.text === "" ? h("p", {class: "gg-note"}, "Empty file.")
-      : h("pre", {class: "gc-file"}, d.text);
-    grovy.sheet(title(), meta, body,
+      : fileBody(d.text, n, langFor(path));
+    grovy.sheet({pane: true}, title(), meta, body,
       h("button", {class: "chip", style: "margin-top:12px", onclick: () => { grovy.closeSheet(); grovy.draft(`In \`${path}\`: `); }},
         "Ask Claude about it"));
   }

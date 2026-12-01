@@ -9,7 +9,9 @@
      grovy.md(text)                     markdown -> DOM, the way replies are drawn
      grovy.api(path, body?)             call grovy's API (GET, or POST with a JSON body), plugins' routes included
      grovy.ask(msg, ok) / grovy.say(msg)    a yes/no dialog (-> Promise<boolean>) / a message
-     grovy.sheet(...nodes), grovy.closeSheet()   open your own dialog
+     grovy.sheet(...nodes), grovy.closeSheet()   open your own dialog (a leading {pane:true} makes a tall reading
+                                        pane for long content — on a wide screen a side panel on the right that the
+                                        conversation sits beside, rather than a modal; near-full-height on a phone)
      grovy.picker({items, title, …})    a searchable, sortable list for picking one item, to drop in a sheet;
                                         returns the node. title(x) is the main line, sub(x) the dimmed one (both
                                         strings); recent(x) a number (bigger = newer) adds a Recent ⇄ A–Z toggle
@@ -20,6 +22,12 @@
      grovy.session, grovy.state         the open session's name (null on the home screen) / a copy of its state
      grovy.draft(text)                  put text in the message box for you to send
      grovy.send(text)                   send now, like the Send button (send hooks apply; false if one stopped it)
+     grovy.promptBox(opts)              the message box as a component: markdown-as-you-type, a 📎 attach button
+                                        (upload + file chips), a ✕ clear button, Ctrl/Cmd+Enter to submit. opts:
+                                        placeholder, label, upload(file)->Promise<{path,name,size}>, onSubmit(text,
+                                        atts), onInput(), onAttachments(). Returns {el, input, focus(), clearAll(),
+                                        attachments(), outgoingText(), setAttachments(list), hasBusy()}; put .el in
+                                        your UI (e.g. a sheet). The New issue form is built with it.
 
      grovy.widget(type, render)         a ```widget type Claude can draw: render(spec) returns nodes, and throws an
                                         Error with a readable message for bad input. Tell Claude about it in
@@ -31,7 +39,9 @@
                                         "both"; add when: state => true/false to show it only sometimes (state: the
                                         open session's, null on the home screen); add section: "Conversation" |
                                         "Session" | your own name to group it under a header in the session menu.
-                                        Every item also appears in the command palette (Ctrl/⌘+K)
+                                        Every item also appears in the command palette (Ctrl/⌘+K). Add key: "Alt+J"
+                                        for a shortcut (as for grovy.key), shown at the right of the item on a
+                                        keyboard; it runs the item only where the menu would offer it
      grovy.contextMenu(node, items)     right-click items (a mouse only) for a node you drew, e.g. in render:
                                         items() returns [{label, run, sub, danger, disabled}]
      grovy.tip(node, label, {combo})    a button's hover tooltip and accessible name; with a combo (written as for

@@ -30,6 +30,14 @@ def env_int(name, default):
 
 PERMISSION_TIMEOUT = env_int("PERMISSION_TIMEOUT", 600)  # seconds the phone gets to decide
 
+# What happens when the phone doesn't decide in time. "park" (default): grovy auto-declines with a message,
+# so Claude's turn ends and the session returns to idle -- a phone-only user is never left stranded on a
+# terminal dialog they can't reach. "terminal": the hook gives no opinion and Claude's own terminal dialog
+# takes over (for users who do sit at a terminal). A decline never approves anything, in either mode.
+PERMISSION_TIMEOUT_FALLBACK = (env("PERMISSION_TIMEOUT_FALLBACK", "park") or "").strip().lower()
+if PERMISSION_TIMEOUT_FALLBACK not in ("park", "terminal"):
+    PERMISSION_TIMEOUT_FALLBACK = "park"
+
 
 def default_state_dir():
     base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
@@ -150,6 +158,12 @@ def now():
 
 def norm(text):
     return "\n".join(l.rstrip() for l in str(text).replace("\r\n", "\n").replace("\r", "\n").strip().split("\n"))
+
+
+def safe_filename(name, limit=120):
+    """A Content-Disposition filename from untrusted text: basename only, path/quote/control chars folded to '_',
+    bounded, never empty. Used wherever the daemon or a plugin streams a file back to the phone."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name or "")).strip("._-")[:limit] or "file"
 
 
 PASTE_TAG = re.compile(r"</?pasted_content[^>]*>")

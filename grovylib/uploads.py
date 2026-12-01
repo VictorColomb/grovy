@@ -57,7 +57,7 @@ def save_file(dirname, filename, read, size):
         os.makedirs(d, mode=0o700, exist_ok=True)
     except OSError as e:
         return 500, f"can't use the attachments folder: {e}"
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "")).strip("._-")[:80] or "file"
+    safe = core.safe_filename(filename, 80)
     path = os.path.join(d, f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}-{safe}")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -92,6 +92,13 @@ class Attachments:
                 return 404, "no such session"
         return save_file(name, filename, read, size)
 
+    def save_issue_attachment(self, filename, read, size):
+        """A file attached to a New issue before its session exists (there is none to key it by). It lands in a
+        staging bucket of its own ("issue-<hex>", a valid name that serves back from /api/attachments/) in the same
+        shared attachments folder; the issue's first message names its absolute path, which the new session's Claude
+        reads like any other attachment. Pruned by TTL as usual."""
+        return save_file("issue-" + secrets.token_hex(8), filename, read, size)
+
     def save_report_shot(self, read, size):
         """The screenshot Report takes of the page (extensions/report.js), saved before its issue session exists, in
         the attachments folder every session may read. ".report" can't be a session's name, so never clashes."""
@@ -103,12 +110,14 @@ class Attachments:
         first = [head]
         return save_file(".report", "screenshot.png", lambda n: first.pop() if first else read(n), size)
 
-
     def read_attachment(self, name, filename, images=False):
         """An image the phone sent (thumbnails), or with images=True one Claude kept with `grovy image` (image
-        widgets): (content type, bytes) or None."""
+        widgets): (content type, bytes) or None. ".report" isn't a session name but is a fixed, safe folder of
+        Report's own screenshots (save_report_shot), served so the phone can show them inline in the issue it files."""
         ext = filename.rsplit(".", 1)[-1].lower()
-        if not core.valid_name(name) or not ATTACH_NAME.fullmatch(filename) or ext not in IMAGE_TYPES:
+        if not (core.valid_name(name) or (name == ".report" and not images)):
+            return None
+        if not ATTACH_NAME.fullmatch(filename) or ext not in IMAGE_TYPES:
             return None
         try:
             top = os.path.join(self.dir, "images") if images else private_dir(core.attachments_dir())

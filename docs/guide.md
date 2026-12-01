@@ -11,13 +11,17 @@ away: `grovy attach NAME` puts you in the real session (detach with Ctrl-b d).
 - **The list:** every session with live status (working, idle, needs you), context used, and the last activity.
 - **Start, resume, rename, stop:** ＋ starts something — a session in any trusted folder (or continue or fork a past
   conversation there), a quick issue, or a new project. The folder list has a search box and a Recent ⇄ A–Z sort, so
-  it stays quick with many projects. ⚙ holds grovy's own settings. ⋯ on a session pins it to the top of the list
+  it stays quick with many projects. ⚙ holds grovy's own settings, and **Help** — short in-app guides to grovy's
+  features, starting with the issue loop. ⋯ on a session pins it to the top of the list
   (marked with a small pin), renames or stops it; an ended session can be resumed later.
 - **Command palette:** ⚡ on the session list (⋯ → Search commands in a session), or `Ctrl`/`⌘`+`K` on a keyboard,
   opens one searchable list of everything you can do here plus a jump to any session or page — start typing and press Enter.
   *Restart grovy* there reloads grovy's daemon (after you change grovy itself); your sessions keep running.
 - **Background work:** subagents and commands Claude left running show as "idle · 2 running"; tap the strip above
   the message box to see each one, how long it has run and what it is doing.
+- **Model:** ⚙ → Model picks the Claude model new sessions start with (Opus 5.5, Sonnet 5.5, … or any name `claude
+  --model` takes), or leaves it to your Claude Code settings. *New session* can pick another for one session. A
+  running session switches on ⋯ → Update session.
 - **Updating a session:** after `grovy update`, ⋯ → Update session gives a running session the newest grovy
   (Claude restarts and resumes the same conversation). Some features below need it on older sessions.
 - **Up to date?** grovy checks GitHub once a day for a newer release and shows it under ⚙ ("Update available", or
@@ -71,17 +75,32 @@ normal question in the terminal is still there.
   such as `.env`, are copied in). Sessions of one project are listed together, each marked with its worktree. *Remove
   a worktree…* tells you first what would be lost. New worktrees go where you say in `worktrees.json`
   ([customize](customize.md)).
-- **Issues:** ＋ → New issue starts Claude on one small fix in a copy of the project of its own (a git worktree, on
-  a new branch). Pick the project from a searchable, sortable list, then say what to fix. When it has committed,
-  ⋯ → Finish issue shows the commits; one tap merges them into your main branch and cleans everything up.
+- **Issues:** ＋ → New issue (or Alt+N) starts Claude on one small fix in a copy of the project of its own (a git
+  worktree, on a new branch). Pick the project from a searchable, sortable list, then say what to fix in the same box as the
+  message box — same formatting, you can attach files, and Ctrl/Cmd+Enter starts it. When it has committed,
+  ⋯ → Finish issue shows the commits; one tap merges them into your main branch and cleans everything up. When Claude's
+  answer sounds finished, a **Review · Finish issue** bar appears above the message box as a shortcut: Finish issue
+  opens that same merge sheet, and Review fills the box with a prompt asking Claude to double-check its work first.
 - **Report (for grovy itself):** press **Alt+R**, or hold two fingers on the screen for a moment, to paint over
   anything in grovy's own UI you don't like, add a line about what's wrong, and file it as an issue in your grovy
   repo; the agent gets a screenshot with your paint on it. It paints on top of what you were doing and leaves it untouched, so cancelling puts you right back.
-- **New projects:** ＋ → New project makes a blank repository or clones one into `~/dev` and starts Claude in it.
+- **New projects:** ＋ → New project (or Alt+P) makes a blank repository or clones one into `~/dev` and starts Claude in it.
   For a clone, you see first which of its files Claude would load (some can run commands) and say whether to trust it.
 - **Git:** ⋯ → Git shows the session's repository as a graph of branches and commits; tap a commit for its files
   and diff. Branch names and commit hashes in Claude's replies are links to them, and a file path Claude mentions is
   a link too — tap it to read that file's current contents.
+- **Document notes:** ⋯ → Document notes opens a Markdown or LaTeX (`.tex`) file in the session's folder. You highlight
+  a passage and leave a comment, reply, or clear it once it's handled. Ask Claude to "review NAME.tex and leave notes"
+  and its notes appear beside the text as it writes them; your own notes just wait in the file until you ask Claude to
+  look. LaTeX opens in a proper code pane — syntax highlighting and line numbers — and you can **edit** it right there:
+  tap Edit, change it, Save, handy for a quick fix on your phone. If Claude or an Overleaf pull changed the file while
+  you were editing, you're shown a diff of what saving would overwrite and choose what to keep — nothing is clobbered by
+  surprise. A Markdown file you keep writing in your own editor. The notes live in a small file next to the document, kept out of
+  `git status` by default. Best on a wide screen, where the notes sit beside the text.
+- **Overleaf:** ⋯ → Overleaf syncs the session's folder with an Overleaf project over git. Clone your project once (its
+  git URL is under Overleaf → Menu → Git) into the folder you start the session in, then Pull to bring down edits made
+  in the browser and Push to send yours up. The sheet lists the project's `.tex` files — tap one to edit, comment on or
+  review it in the document pane — then Push. grovy never sees your Overleaf token; it uses the login you already set up.
 - **Links and colours:** web links in replies stand out, long addresses are shortened to their site, and colour
   codes such as `#3e5482` show a dot of the colour.
 
@@ -98,7 +117,7 @@ On a wide screen, your sessions and pages stay in a sidebar beside the conversat
 
 - **Right-click** a session, a page, a message, a code block or the conversation for what you can do with it.
   Select text in a message for Quote and Copy. Shift+right-click gives the browser's own menu.
-- **Keys:** Ctrl+Enter sends, Alt+↑/↓ switches session, Esc closes, Tab reaches every button. Typing with nothing
+- **Keys:** Ctrl+Enter sends, Alt+↑/↓ switches session, Alt+S starts a new session, Esc closes, Tab reaches every button. Typing with nothing
   focused goes to the message box. Hover a button to see what it does and its shortcut; ⋯ → Settings → Keyboard
   shortcuts lists them all.
 

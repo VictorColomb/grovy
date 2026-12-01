@@ -5,7 +5,7 @@
 Everything here lives in `~/.config/grovy/`, outside the grovy folder, so updates never overwrite it.
 
 - **Extensions:** ⚙ → Extensions on the home screen switches built-in parts on or off (math, widgets, git,
-  issues...) for all your devices; reload to apply.
+  issues, help...) for all your devices; reload to apply.
 - **Where new worktrees go:** `~/.config/grovy/worktrees.json`, for example
   `{"path": "~/Documents/worktrees/{repo}/{name}"}`. `{repo}` is the project's folder name, `{repo_path}` its full
   path, `{name}` what you called the worktree. Add `"repos": {"/path/to/project": "/elsewhere/{name}"}` to differ for
